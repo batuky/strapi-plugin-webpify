@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebP Converter Prototip v2</title>
+<!--
+  PROTOTİP v2 — atılacak kod.
+  Tek akış: Media Library > (Varlıklar | WebP dönüşümü) tab'ları + upload modalına eklenen WebP seçimi.
+  Varyantlar SADECE upload modalındaki WebP arayüzü için: ?variant=A|B|C (alt çubuk veya ← →).
+  Veri sahte, dönüştürme simülasyon, hiçbir şey kaydedilmez.
+-->
+<style>
+:root{
+  --primary:#4945ff;--primary-100:#f0f0ff;--primary-200:#d9d8ff;--primary-700:#271fe0;
+  --n0:#fff;--n100:#f6f6f9;--n150:#eaeaef;--n200:#dcdce4;--n400:#a5a5ba;--n500:#8e8ea9;--n600:#666687;--n700:#4a4a6a;--n800:#32324d;--n900:#212134;
+  --ok:#328048;--ok-100:#eafbe7;--warn:#d9822f;--warn-100:#fdf4dc;--err:#d02b20;--err-100:#fcecea;
+  --r:4px;--shadow:0 1px 4px rgba(33,33,52,.1);
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--n800);background:var(--n100)}
+button{font:inherit;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.nav{width:224px;background:var(--n0);border-right:1px solid var(--n150);padding:16px 12px;flex-shrink:0}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 20px;border-bottom:1px solid var(--n150);margin-bottom:12px}
+.brand .logo{width:32px;height:32px;border-radius:6px;background:var(--primary);color:#fff;display:grid;place-items:center;font-weight:700}
+.brand small{display:block;color:var(--n600);font-size:12px}
+.nav h6{font-size:11px;letter-spacing:.06em;color:var(--n600);margin:16px 8px 6px;text-transform:uppercase}
+.nav a{display:block;padding:8px 12px;border-radius:var(--r);color:var(--n700);text-decoration:none}
+.nav a.on{background:var(--primary-100);color:var(--primary);font-weight:600}
+.main{flex:1;min-width:0;padding:32px 40px 120px}
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px}
+.ph h1{font-size:28px;margin:0}
+.ph p{margin:4px 0 0;color:var(--n600)}
+.card{background:var(--n0);border-radius:var(--r);box-shadow:var(--shadow);padding:24px}
+.btn{border:1px solid var(--n200);background:var(--n0);color:var(--n800);border-radius:var(--r);padding:8px 16px;font-weight:600;font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.p:hover{background:var(--primary-700)}
+.btn.s{background:var(--primary-100);border-color:var(--primary-200);color:var(--primary)}
+.btn.d{color:var(--err);border-color:#f5c0b8;background:var(--err-100)}
+.btn.sm{padding:4px 10px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.b-ok{background:var(--ok-100);color:var(--ok)}.b-warn{background:var(--warn-100);color:#a5520a}.b-err{background:var(--err-100);color:var(--err)}
+.b-n{background:var(--n150);color:var(--n700)}.b-p{background:var(--primary-100);color:var(--primary)}
+.muted{color:var(--n600)}.small{font-size:12px}
+.row{display:flex;gap:12px;align-items:center}
+.field{margin-bottom:16px}
+.field label{display:block;font-weight:600;font-size:12px;margin-bottom:6px}
+.hint{font-size:12px;color:var(--n600);margin-top:4px}
+input[type=text],select{width:100%;padding:8px 12px;border:1px solid var(--n200);border-radius:var(--r);font:inherit;background:#fff}
+input[type=range]{width:100%}
+.tog{display:inline-flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.tog i{width:40px;height:22px;border-radius:11px;background:var(--n200);position:relative;flex-shrink:0;transition:.15s}
+.tog i:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.tog.on i{background:var(--primary)}.tog.on i:after{left:21px}
+.tog.mixed i{background:var(--primary-200)}.tog.mixed i:after{left:12px}
+.bar{height:8px;background:var(--n150);border-radius:4px;overflow:hidden}
+.bar>span{display:block;height:100%;background:var(--primary);transition:width .3s}
+.bar.ok>span{background:var(--ok)}.bar.warn>span{background:var(--warn)}.bar.err>span{background:var(--err)}
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--n600);text-align:left;padding:10px 12px;border-bottom:1px solid var(--n150);font-weight:600}
+td{padding:10px 12px;border-bottom:1px solid var(--n150);vertical-align:middle}
+tr.dim td{opacity:.55}
+.thumb{width:40px;height:40px;border-radius:4px;display:grid;place-items:center;color:#fff;font-size:10px;font-weight:700;flex-shrink:0}
+.log{background:var(--n900);color:#c0c0cf;font:12px/1.6 ui-monospace,Consolas,monospace;border-radius:var(--r);padding:12px 14px;max-height:220px;overflow:auto}
+.log .w{color:#f2c46d}.log .o{color:#7fd88f}.log .e{color:#ff8a80}
+.tabs{display:flex;border-bottom:1px solid var(--n200);margin-bottom:20px}
+.tabs button{border:0;background:none;padding:10px 16px;font-weight:600;color:var(--n600);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--primary);border-color:var(--primary)}
+.seg{display:inline-flex;border:1px solid var(--n200);border-radius:var(--r);overflow:hidden;background:#fff}
+.seg button{border:0;background:none;padding:6px 14px;font-size:12px;font-weight:600;color:var(--n600)}
+.seg button+button{border-left:1px solid var(--n200)}
+.seg button.on{background:var(--primary-100);color:var(--primary)}
+.seg.xs button{padding:3px 8px;font-size:11px}
+.chip{border:1px solid var(--n200);background:#fff;border-radius:16px;padding:4px 12px;font-size:12px;color:var(--n700)}
+.chip.on{background:var(--primary-100);border-color:var(--primary);color:var(--primary);font-weight:600}
+.banner{border-radius:var(--r);padding:12px 16px;display:flex;gap:12px;align-items:center;font-size:13px}
+.banner.warn{background:var(--warn-100);border:1px solid #f4d39a}
+.banner.info{background:var(--primary-100);border:1px solid var(--primary-200)}
+.banner.ok{background:var(--ok-100);border:1px solid #c6f0c2}
+.gauge{display:flex;align-items:center;gap:8px;font-size:12px}
+.gauge .bar{flex:1;min-width:80px}
+/* media library */
+.ml-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px}
+.asset{background:#fff;border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;position:relative}
+.asset .img{height:110px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px;position:relative}
+.asset .meta{padding:10px 12px}
+.asset .meta b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.asset .tl{position:absolute;left:8px;bottom:8px}
+.asset.new{animation:flash 1.6s}
+@keyframes flash{0%{box-shadow:0 0 0 3px var(--ok)}100%{box-shadow:var(--shadow)}}
+/* modal */
+.modal-bg{position:fixed;inset:0;background:rgba(33,33,52,.55);display:grid;place-items:center;z-index:80}
+.modal{background:#fff;border-radius:var(--r);width:min(860px,94vw);max-height:90vh;display:flex;flex-direction:column}
+.modal>header,.modal>footer{padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modal>header{border-bottom:1px solid var(--n150)}
+.modal>footer{border-top:1px solid var(--n150);background:var(--n100)}
+.modal>.body{padding:20px 24px;overflow:auto;flex:1}
+.pend{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.pcard{border:1px solid var(--n150);border-radius:var(--r);overflow:hidden;background:#fff;position:relative}
+.pcard .img{height:96px;display:grid;place-items:center;color:#fff;font-weight:700;position:relative}
+.pcard .meta{padding:8px 10px}
+.pcard .meta b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard .corner{position:absolute;top:6px;right:6px}
+.pcard .ext{position:absolute;left:6px;bottom:6px}
+.inj{outline:2px dashed #ff9f1c;outline-offset:2px;border-radius:4px} /* plugin'in eklediği UI */
+.injlbl{font-size:10px;color:#c26a00;font-weight:700;letter-spacing:.04em}
+.pop{position:absolute;right:0;top:calc(100% + 6px);width:300px;background:#fff;border-radius:var(--r);box-shadow:0 8px 28px rgba(0,0,0,.2);padding:16px;z-index:5;text-align:left}
+.split{display:inline-flex;position:relative}
+.split .btn.p:first-child{border-radius:4px 0 0 4px}
+.split .btn.p+.btn.p{border-radius:0 4px 4px 0;border-left:1px solid rgba(255,255,255,.35);padding:8px 10px}
+.menu{position:absolute;right:0;bottom:calc(100% + 6px);background:#fff;border-radius:var(--r);box-shadow:0 8px 28px rgba(0,0,0,.2);min-width:260px;padding:6px;z-index:5}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 12px;border-radius:4px;font-size:13px}
+.menu button:hover{background:var(--n100)}
+.menu small{display:block;color:var(--n600);font-size:11px}
+.toast{position:fixed;top:20px;right:20px;background:#fff;border-left:4px solid var(--ok);box-shadow:0 6px 20px rgba(0,0,0,.15);border-radius:var(--r);padding:14px 18px;z-index:90;max-width:400px}
+.selbar{position:fixed;left:calc(50% + 112px);transform:translateX(-50%);bottom:76px;background:var(--n900);color:#fff;border-radius:var(--r);padding:10px 12px 10px 20px;display:flex;align-items:center;gap:16px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:50}
+.pair{display:grid;grid-template-columns:28px 1fr 28px 28px 1fr;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--n150)}
+.pair .side{display:flex;gap:10px;align-items:center;min-width:0}
+.pair .side b{display:block;font-size:13px}
+.pair .arrow{color:var(--n400);text-align:center}
+.pair.head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--n600);font-weight:600;padding:10px 16px}
+.spark{display:flex;align-items:flex-end;gap:2px;height:32px}
+.spark i{flex:1;background:var(--primary-200);border-radius:1px}
+.spark i.hi{background:var(--warn)}
+#proto{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;padding:6px 8px;display:flex;align-items:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:1000;font-size:13px}
+#proto button{background:#333;border:0;color:#fff;width:30px;height:30px;border-radius:50%;font-size:15px}
+#proto span{min-width:330px;text-align:center}
+#proto em{font-style:normal;color:#ffd54a;font-weight:700;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="proto"></div>
+<script>
+/* ============ MOCK DATA ============ */
+const COLORS=['#5b6cf0','#e0794a','#3aa57b','#c2487d','#3b8bc4','#8a5cd1','#d4a23a','#4f9e9e'];
+let NID=200;
+const LIB=[
+ {name:'anasayfa-hero.png',folder:'Sayfalar',kb:1840,webp:396,u:[['media','Page','ana-sayfa','Hero › image'],['media','Page','ana-sayfa (draft)','Hero › image']]},
+ {name:'e-fatura-ekran.jpg',folder:'Blog',kb:612,webp:188,u:[['media','Blog Post','e-fatura-nedir','coverImage'],['text','Blog Post','e-fatura-nedir','content'],['text','Blog Post','e-arsiv-rehberi','content']]},
+ {name:'on-muhasebe-panel.png',folder:'Sayfalar',kb:1320,webp:274,u:[['media','Page','on-muhasebe','FeatureGrid › items[2] › image']]},
+ {name:'musteri-yorum-ayse.jpg',folder:'Referanslar',kb:86,webp:31,u:[['media','Testimonial','ayse-yilmaz','avatar']]},
+ {name:'kobi-rehber-kapak.jpeg',folder:'Blog',kb:304,webp:92,u:[['media','Guide','kobi-rehberi','ogImage'],['text','Guide','kobi-rehberi','seo › structuredData']]},
+ {name:'eski-kampanya-2021.png',folder:'Kampanya',kb:950,webp:210,u:[]},
+ {name:'bulten-ust-gorsel.png',folder:'E-posta şablonları',kb:120,webp:38,u:[['text','Email Template','haftalik-bulten','html']],excluded:true},
+ {name:'stok-takip.gif',folder:'Blog',kb:2210,u:[['media','Blog Post','stok-takibi','content']],unsupported:true},
+ {name:'mobil-uygulama.png',folder:'Sayfalar',kb:2680,webp:540,u:[['media','Page','mobil-uygulama','Hero › image'],['text','Page','mobil-uygulama','RichText › body']]},
+ {name:'webinar-afis.jpg',folder:'Etkinlik',kb:420,webp:131,u:[['media','Event','vergi-webinari','banner']]},
+ {name:'fiyat-tablo-arka.png',folder:'Sayfalar',kb:48,webp:61,u:[['media','Page','fiyatlar','Pricing › background']]},
+ // daha önce dönüştürülmüş (çift oluşmuş) örnekler
+ {name:'urun-tanitim.png',folder:'Sayfalar',kb:1460,webp:301,u:[],conv:{u:[['media','Page','urun','Hero › image'],['text','Blog Post','yeni-ozellikler','content']]}},
+ {name:'ekip-foto.jpg',folder:'Kurumsal',kb:780,webp:205,u:[],conv:{u:[['media','Page','hakkimizda','Team › image']]}},
+ {name:'basin-kiti-kapak.jpeg',folder:'Kurumsal',kb:520,webp:140,u:[['text','Page','basin','Downloads › html']],conv:{u:[['media','Page','basin','Hero › image']]}},
+];
+const FILES=[];
+LIB.forEach((x,i)=>{const f={id:i+1,...x,color:COLORS[i%COLORS.length],ext:x.name.split('.').pop().toLowerCase(),created:'2025-'+String(1+i%12).padStart(2,'0')+'-14'};delete f.conv;FILES.push(f);
+  if(x.conv){const w={id:100+i,name:base(x.name)+'.webp',folder:x.folder,kb:x.webp,u:x.conv.u,color:f.color,ext:'webp',pairOf:f.id,created:'2026-12-03'};FILES.push(w);f.pairId=w.id;}});
+function base(n){return n.replace(/\.\w+$/,'')}
+const byId=id=>FILES.find(f=>f.id===id);
+const media=f=>f.u.filter(x=>x[0]==='media').length, text=f=>f.u.filter(x=>x[0]==='text').length;
+const kb=n=>n>=1024?(n/1024).toFixed(1).replace('.',',')+' MB':Math.round(n)+' KB';
+const RASTER=['png','jpg','jpeg'];
+function bulkClass(f){
+  if(f.ext==='webp')return null;
+  if(f.pairId)return 'paired';
+  if(!RASTER.includes(f.ext))return 'unsupported';
+  if(S.cfg.excludeFolders.includes(f.folder))return 'excluded';
+  if(f.webp>=f.kb)return 'larger';
+  return 'ok';
+}
+const thumb=(f,sz=40)=>`<div class="thumb" style="width:${sz}px;height:${sz}px;background:${f.color}">${f.ext.toUpperCase()}</div>`;
+
+/* ============ STATE ============ */
+const VARIANTS={A:'Üst şerit + kart rozeti',B:'Her kartta WebP | Orijinal seçimi',C:'Bölünmüş “Yükle” butonu'};
+const S={
+ v:(new URLSearchParams(location.search).get('variant')||'A').toUpperCase(),
+ // config/plugins.js → 'webp-converter': { config: { convertOnUpload: true, quality: 80, ... } }
+ cfg:{convertOnUpload:true,quality:80,maxSyncMB:15,excludeFolders:['E-posta şablonları'],concurrency:1,heapLimit:70},
+ user:{quality:80,remember:true},           // kullanıcı tercihi (admin user preferences)
+ tab:'assets', sub:'todo',
+ modal:null,                                 // null | {step:'pick'|'pending'|'uploading', files:[], gear:false, menu:false, perFile:false}
+ toast:null, flash:new Set(),
+ bsel:new Set(), psel:new Set(),
+ job:null, lastBuild:'2026-12-03 18:40', lastConvert:'2026-12-03 21:05',
+};
+if(!VARIANTS[S.v])S.v='A';
+
+/* ============ UPLOAD MODAL ============ */
+const PICK=[
+ {name:'kampanya-aralik.png',kb:2140,ratio:.22},{name:'ofis-cekim.jpg',kb:960,ratio:.33},{name:'yeni-logo.svg',kb:6},
+ {name:'urun-ekran-2.jpeg',kb:640,ratio:.3},{name:'drone-cekim.jpg',kb:18400,ratio:.28},{name:'banner-animasyon.gif',kb:1300}];
+function openUpload(){S.modal={step:'pick',files:[],gear:false,menu:false,perFile:false};render();}
+function pickFiles(){
+  S.modal.files=PICK.map((p,i)=>{const ext=p.name.split('.').pop();const ok=RASTER.includes(ext);
+    return {...p,id:'p'+i,ext,color:COLORS[(i+3)%8],supported:ok,convert:ok&&S.cfg.convertOnUpload,big:p.kb>S.cfg.maxSyncMB*1024,progress:0}});
+  S.modal.step='pending';render();
+}
+const sup=()=>S.modal.files.filter(f=>f.supported);
+const onCount=()=>sup().filter(f=>f.convert).length;
+function setAll(v){sup().forEach(f=>f.convert=v);render();}
+function setOne(id,v){const f=S.modal.files.find(x=>x.id===id);f.convert=v;render();}
+function estSave(){return sup().filter(f=>f.convert).reduce((a,f)=>a+f.kb*(1-f.ratio),0);}
+function doUpload(forceOriginal){
+  const m=S.modal;if(forceOriginal)sup().forEach(f=>f.convert=false);
+  m.step='uploading';m.menu=false;render();
+  const t=setInterval(()=>{let all=true;m.files.forEach(f=>{if(f.progress<100){f.progress=Math.min(100,f.progress+15+Math.random()*25);all=false;}});
+    if(all){clearInterval(t);finishUpload(m);}render();},250);
+}
+function finishUpload(m){
+  if(m.finished)return;m.finished=true;let saved=0,conv=0,bg=0;
+  m.files.forEach(f=>{const webp=f.convert;const nf={id:NID++,name:webp?base(f.name)+'.webp':f.name,folder:'Kampanya',kb:webp?Math.round(f.kb*f.ratio):f.kb,u:[],color:f.color,ext:webp?'webp':f.ext,created:'2026-12-04'};
+    if(webp&&f.big){nf.name=f.name;nf.ext=f.ext;nf.kb=f.kb;nf.pending=true;bg++;}else if(webp){saved+=f.kb-nf.kb;conv++;}
+    FILES.unshift(nf);S.flash.add(nf.id);});
+  S.modal=null;
+  S.toast=`<b>${m.files.length} dosya yüklendi</b><div class="small" style="margin-top:4px">${conv} tanesi WebP’ye çevrildi (−${kb(saved)}).${bg?` ${bg} büyük dosya arka planda çevriliyor.`:''} ${m.files.length-conv-bg} dosya orijinal formatında.</div>`;
+  render();setTimeout(()=>{S.toast=null;S.flash.clear();render();},5000);
+  if(bg)setTimeout(()=>{FILES.filter(f=>f.pending).forEach(f=>{f.pending=false;f.kb=Math.round(f.kb*.28);f.ext='webp';f.name=base(f.name)+'.webp';});render();},6000);
+}
+function gearPop(){return `<div class="pop inj" onclick="event.stopPropagation()"><div class="injlbl">WEBP CONVERTER</div><h4 style="margin:6px 0 12px">Dönüştürme ayarları</h4>
+  <div class="field"><label>Kalite: ${S.user.quality}</label><input type="range" min="50" max="100" value="${S.user.quality}" oninput="S.user.quality=+this.value;this.previousElementSibling.textContent='Kalite: '+this.value"></div>
+  <div class="field"><div class="tog ${S.user.remember?'on':''}" onclick="S.user.remember=!S.user.remember;render()"><i></i><span class="small"><b>Seçimimi hatırla</b></span></div><div class="hint">Kapatırsan her yüklemede config varsayılanı gelir.</div></div>
+  <div class="hint">Varsayılan: <code>convertOnUpload: ${S.cfg.convertOnUpload}</code> (config/plugins.js). ${S.cfg.maxSyncMB} MB üstü dosyalar arka planda çevrilir. GIF/SVG dokunulmaz.</div></div>`;}
+function gearBtn(){return `<span style="position:relative"><button class="btn sm inj" onclick="event.stopPropagation();S.modal.gear=!S.modal.gear;render()">⚙</button>${S.modal.gear?gearPop():''}</span>`;}
+
+function pcard(f,inj){const done=S.modal.step==='uploading';
+  return `<div class="pcard"><div class="img" style="background:${f.color}">${f.convert&&f.supported?'<span style="opacity:.6;font-size:11px">'+f.ext.toUpperCase()+' →</span>&nbsp;WEBP':f.ext.toUpperCase()}${inj.corner?`<span class="corner">${inj.corner}</span>`:''}</div>
+   <div class="meta"><b>${f.convert&&f.supported?base(f.name)+'.webp':f.name}</b><div class="small muted">${kb(f.kb)}${f.convert&&f.supported?` → ~${kb(f.kb*f.ratio)}`:''}</div>
+   ${inj.below||''}${done?`<div class="bar ${f.progress>=100?'ok':''}" style="margin-top:6px"><span style="width:${f.progress}%"></span></div><div class="small muted">${f.progress>=100?(f.convert&&f.supported&&!f.big?'WebP ✓':f.convert&&f.big?'Yüklendi · arka planda çevrilecek':'Yüklendi'):f.convert&&f.supported&&f.progress>50?'Dönüştürülüyor…':'Yükleniyor…'}</div>`:''}</div></div>`;}
+function bigNote(f){return f.big&&f.convert?`<div class="small" style="color:#a5520a;margin-top:4px">${S.cfg.maxSyncMB} MB üstü: arka planda çevrilir</div>`:'';}
+
+function modalA(){ // top banner + card badge
+  const m=S.modal,n=onCount(),tot=sup().length,state=n===0?'':n===tot?'on':'mixed';
+  const banner=`<div class="banner info inj" style="margin-bottom:16px"><div style="flex:1"><div class="injlbl">WEBP CONVERTER</div>
+     <div class="row" style="margin-top:4px"><div class="tog ${state}" onclick="setAll(${n!==tot})"><i></i><b>WebP’ye çevir</b></div><span class="small muted">${n}/${tot} dosya · tahmini −${kb(estSave())}${m.files.length>tot?` · ${m.files.length-tot} dosya desteklenmiyor (SVG/GIF)`:''}</span></div></div>${gearBtn()}</div>`;
+  return {top:banner,card:f=>pcard(f,{corner:f.supported?`<button class="badge inj ${f.convert?'b-p':'b-n'}" style="border:0" onclick="setOne('${f.id}',${!f.convert})" title="Tıkla: değiştir">${f.convert?'WEBP':'ORİJİNAL'}</button>`:'<span class="badge b-n">—</span>',below:bigNote(f)}),foot:null};
+}
+function modalB(){ // per-card segmented control
+  const n=onCount(),tot=sup().length;
+  const top=`<div class="row" style="justify-content:space-between;margin-bottom:12px"><span class="small muted">Her dosya için format seç. GIF/SVG olduğu gibi yüklenir.</span>
+    <div class="row inj" style="padding:2px 4px"><span class="small"><b>Tümü:</b></span><div class="seg xs"><button class="${n===tot?'on':''}" onclick="setAll(true)">WebP</button><button class="${n===0?'on':''}" onclick="setAll(false)">Orijinal</button></div>${gearBtn()}</div></div>`;
+  return {top,card:f=>pcard(f,{below:f.supported?`<div class="inj" style="margin-top:8px;padding:2px"><div class="seg xs" style="width:100%"><button style="flex:1" class="${f.convert?'on':''}" onclick="setOne('${f.id}',true)">WebP</button><button style="flex:1" class="${!f.convert?'on':''}" onclick="setOne('${f.id}',false)">Orijinal (.${f.ext})</button></div></div>${bigNote(f)}`:`<div class="small muted" style="margin-top:8px">Desteklenmiyor, olduğu gibi</div>`}),foot:null};
+}
+function modalC(){ // split upload button
+  const m=S.modal,n=onCount();
+  const card=f=>pcard(f,{corner:m.perFile&&f.supported?`<label class="inj" style="background:#fff;border-radius:4px;padding:2px 6px;font-size:11px;color:var(--n800);display:flex;gap:4px;align-items:center"><input type="checkbox" ${f.convert?'checked':''} onchange="setOne('${f.id}',this.checked)">WebP</label>`:'',below:bigNote(f)});
+  const foot=`<div class="split inj"><button class="btn p" onclick="doUpload(false)">${m.files.length} dosyayı yükle${n?` · ${n} tanesi WebP`:''}</button><button class="btn p" onclick="event.stopPropagation();S.modal.menu=!S.modal.menu;render()">▾</button>
+    ${m.menu?`<div class="menu" onclick="event.stopPropagation()"><button onclick="setAll(true);S.modal.menu=false;doUpload(false)"><b>WebP olarak yükle</b><small>PNG/JPG/JPEG → WebP (varsayılan)</small></button><button onclick="doUpload(true)"><b>Orijinal formatta yükle</b><small>Bu yüklemede hiçbir dosya çevrilmez</small></button><button onclick="S.modal.perFile=true;S.modal.menu=false;render()"><b>Dosya bazında seç…</b><small>Kartlarda WebP kutucukları açılır</small></button><button onclick="S.modal.gear=true;S.modal.menu=false;render()"><b>Ayarlar…</b><small>Kalite ${S.user.quality}</small></button></div>`:''}</div>`;
+  const top=`<div class="row" style="justify-content:space-between;margin-bottom:12px"><span class="small muted">${n?`${n} dosya WebP’ye çevrilecek · tahmini −${kb(estSave())}`:'Tüm dosyalar orijinal formatında yüklenecek'}</span>${S.modal.gear?gearBtn():''}</div>`;
+  return {top,card,foot};
+}
+function uploadModal(){
+  const m=S.modal;if(!m)return '';
+  if(m.step==='pick')return `<div class="modal-bg"><div class="modal"><header><b>Yeni varlık ekle</b><button class="btn sm" onclick="S.modal=null;render()">✕</button></header>
+    <div class="tabs" style="padding:0 24px;margin:0"><button class="on">Bilgisayardan</button><button>URL’den</button></div>
+    <div class="body"><div style="border:2px dashed var(--n200);border-radius:4px;padding:56px;text-align:center;background:var(--n100)"><div style="font-size:32px">🖼</div><p class="muted">Sürükleyip bırak ya da</p><button class="btn p" onclick="pickFiles()">Dosya seç (6 örnek dosya)</button></div></div>
+    <footer><button class="btn" onclick="S.modal=null;render()">İptal</button><span></span></footer></div></div>`;
+  const V={A:modalA,B:modalB,C:modalC}[S.v]();const up=m.step==='uploading';
+  return `<div class="modal-bg" onclick="if(S.modal.gear||S.modal.menu){S.modal.gear=false;S.modal.menu=false;render()}"><div class="modal"><header><div><b>Yeni varlık ekle</b><div class="small muted">${m.files.length} varlık yüklenmeye hazır</div></div><button class="btn sm" onclick="S.modal=null;render()">✕</button></header>
+   <div class="body">${up?'':V.top}<div class="pend">${m.files.map(V.card).join('')}</div></div>
+   <footer><button class="btn" onclick="S.modal.step='pick';render()" ${up?'disabled':''}>Geri</button>${up?'<span class="small muted">Yükleniyor…</span>':V.foot||`<button class="btn p" onclick="doUpload(false)">${m.files.length} varlığı yükle</button>`}</footer></div></div>`;
+}
+
+/* ============ BULK JOB ============ */
+const POD='strapi-6d8f9c-2xk4p';
+function startJob(ids,dry){S.job={dry,status:'running',total:ids.length,queue:ids.slice(),done:0,skipped:0,saved:0,urls:0,moved:0,heap:44,hist:[],log:[]};lg('o',`Redis kilidi alındı (pod ${POD})`);lg('',`${ids.length} dosya · eşzamanlılık ${S.cfg.concurrency} · heap limiti %${S.cfg.heapLimit}`);if(dry)lg('w','DRY-RUN: hiçbir şey yazılmayacak');S.bsel.clear();S.sub='job';render();}
+function lg(c,m){S.job.log.push(`<span class="${c}">[${new Date().toLocaleTimeString('tr-TR')}] ${m}</span>`);}
+function tick(){const j=S.job;if(!j||!['running','throttled'].includes(j.status))return;
+  j.heap=Math.max(30,Math.min(90,j.heap+(Math.random()*14-5)));j.hist.push(j.heap);if(j.hist.length>40)j.hist.shift();
+  if(j.status==='throttled'){j.heap-=18;j.status='running';lg('o',`GC sonrası heap %${j.heap.toFixed(0)}, devam`);return render();}
+  if(j.heap>S.cfg.heapLimit){j.status='throttled';lg('w',`Heap %${j.heap.toFixed(0)} > %${S.cfg.heapLimit}: duraklatıldı`);return render();}
+  if(!j.queue.length){j.status='done';lg('o',`Bitti: ${j.done} çevrildi, ${j.skipped} atlandı, ${kb(j.saved)} kazanç`);if(!j.dry){S.lastConvert='2026-12-04 '+new Date().toLocaleTimeString('tr-TR').slice(0,5);lg('','Meilisearch yeniden indeksleme kuyruğa alındı');lg('w','Frontend build gerekli (website-updater)');}return render();}
+  const id=j.queue.shift(),f=byId(id);
+  if(f.webp>=f.kb){j.skipped++;lg('w',`${f.name}: WebP daha büyük, atlandı`);return render();}
+  j.done++;j.saved+=f.kb-f.webp;j.urls+=text(f);j.moved+=media(f);
+  lg('o',`${f.name} → yeni kayıt ${base(f.name)}.webp (${kb(f.kb)} → ${kb(f.webp)})`);
+  if(f.u.length)lg('',`  ↳ ${media(f)} media bağlantısı yeni kayda taşındı, ${text(f)} metin içi URL değişti`);
+  if(!j.dry){const w={id:NID++,name:base(f.name)+'.webp',folder:f.folder,kb:f.webp,u:f.u,color:f.color,ext:'webp',pairOf:f.id,created:'2026-12-04'};FILES.push(w);f.pairId=w.id;f.u=[];}
+  render();}
+setInterval(tick,600);
+const jp=()=>S.job?Math.round((S.job.done+S.job.skipped)/S.job.total*100):0;
+
+/* ============ PAGE ============ */
+function usage(f){if(!f.u.length)return '<span class="muted small">kullanılmıyor</span>';return `${media(f)?`<span class="badge b-ok">${media(f)} media</span> `:''}${text(f)?`<span class="badge b-warn">${text(f)} metin</span>`:''}`;}
+function assetsTab(){
+  return `<div class="row" style="margin-bottom:16px"><select style="width:180px"><option>Tüm klasörler</option></select><span class="small muted" style="margin-left:auto">${FILES.length} varlık</span></div>
+  <div class="ml-grid">${FILES.map(f=>`<div class="asset ${S.flash.has(f.id)?'new':''}"><div class="img" style="background:${f.color}">${f.pending?'⏳':''}<span class="tl badge ${f.ext==='webp'?'b-p':'b-n'}">${f.ext.toUpperCase()}</span>${f.pairId||f.pairOf?'<span class="badge b-warn" style="position:absolute;right:8px;top:8px">çift</span>':''}</div>
+   <div class="meta"><b>${f.name}</b><div class="row small muted" style="justify-content:space-between"><span>${kb(f.kb)}</span><span>${f.pending?'arka planda çevriliyor':f.u.length?f.u.length+' yerde':'—'}</span></div></div></div>`).join('')}</div>`;
+}
+function todoView(){
+  const list=FILES.filter(f=>bulkClass(f));const ok=list.filter(f=>bulkClass(f)==='ok');
+  const lbl={ok:['Dönüştürülebilir','b-ok'],paired:['WebP çifti var','b-p'],unsupported:['Desteklenmiyor','b-n'],excluded:['Hariç klasör','b-n'],larger:['WebP büyük, atlanır','b-n']};
+  const sel=[...S.bsel].map(byId);
+  return `<div class="banner info" style="margin-bottom:16px"><span>ℹ</span><span>Toplu dönüşüm <b>orijinali silmez</b>. Her görsel için yeni bir <b>.webp</b> kaydı oluşur, kullanıldığı yerler yeni kayda taşınır. Orijinalleri istersen <a href="#" onclick="S.sub='pairs';render();return false">Çiftler</a> bölümünden silebilirsin.</span></div>
+   <div class="card" style="padding:0"><table><thead><tr><th style="width:36px"><input type="checkbox" onchange="'${ok.map(f=>f.id).join(',')}'.split(',').forEach(i=>this.checked?S.bsel.add(+i):S.bsel.delete(+i));render()"></th><th>Dosya</th><th>Boyut → WebP</th><th>Kullanım</th><th>Durum</th></tr></thead><tbody>
+   ${list.map(f=>{const c=bulkClass(f);return `<tr class="${c==='ok'?'':'dim'}"><td><input type="checkbox" ${S.bsel.has(f.id)?'checked':''} ${c==='ok'?'':'disabled'} onchange="this.checked?S.bsel.add(${f.id}):S.bsel.delete(${f.id});render()"></td>
+    <td><div class="row">${thumb(f)}<div><b>${f.name}</b><div class="small muted">${f.folder}</div></div></div></td>
+    <td class="small">${f.webp?`${kb(f.kb)} → <b>${kb(f.webp)}</b>`:kb(f.kb)}</td><td>${usage(f)}</td><td><span class="badge ${lbl[c][1]}">${lbl[c][0]}</span></td></tr>`}).join('')}</tbody></table></div>
+   ${sel.length?`<div class="selbar"><b>${sel.length} seçili</b><span class="small" style="color:#c0c0cf">−${kb(sel.reduce((a,f)=>a+f.kb-f.webp,0))} · ${sel.reduce((a,f)=>a+f.u.length,0)} kullanım taşınacak</span><button class="btn" style="background:transparent;color:#fff;border-color:#555" onclick="startJob([...S.bsel],true)">Dry-run</button><button class="btn p" onclick="startJob([...S.bsel],false)" ${S.job&&['running','throttled','paused'].includes(S.job.status)?'disabled':''}>WebP’ye çevir</button></div>`:''}`;
+}
+function jobView(){const j=S.job;if(!j)return `<div class="card muted" style="text-align:center;padding:48px">Çalışan iş yok. “Dönüştürülebilir” bölümünden görsel seç.</div>`;
+  const st={running:['Çalışıyor','b-p'],paused:['Duraklatıldı','b-warn'],throttled:['Bellek koruması','b-warn'],done:['Tamamlandı','b-ok'],cancelled:['İptal','b-err']}[j.status];
+  const hc=j.heap>S.cfg.heapLimit?'err':j.heap>S.cfg.heapLimit-10?'warn':'ok';
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${j.dry?'Dry-run':'Toplu dönüşüm'} · %${jp()}</h2><div class="row"><span class="badge ${st[1]}">${st[0]}</span>
+    <button class="btn" onclick="S.job.status=S.job.status==='paused'?'running':'paused';render()" ${['done','cancelled'].includes(j.status)?'disabled':''}>${j.status==='paused'?'Devam':'Duraklat'}</button><button class="btn d" onclick="S.job.status='cancelled';lg('e','İptal edildi. Çevrilenler kalır, kalanlar bekliyor.');render()" ${['done','cancelled'].includes(j.status)?'disabled':''}>İptal</button></div></div>
+   <div class="bar" style="height:12px;margin:16px 0 8px"><span style="width:${jp()}%"></span></div>
+   <div class="row small muted" style="justify-content:space-between"><span>${j.done+j.skipped}/${j.total} · ${kb(j.saved)} kazanç · ${j.moved} media bağlantısı taşındı · ${j.urls} URL değişti</span><span>Kilit: ${POD}</span></div>
+   <div class="row" style="margin:16px 0;gap:24px"><div class="gauge" style="flex:1"><span class="muted">Heap</span><div class="bar ${hc}"><span style="width:${j.heap}%"></span></div><b>%${j.heap.toFixed(0)}</b><span class="muted">/ %${S.cfg.heapLimit}</span></div><div class="spark" style="flex:1">${j.hist.map(h=>`<i class="${h>S.cfg.heapLimit?'hi':''}" style="height:${h}%"></i>`).join('')}</div></div>
+   <div class="log">${j.log.slice(-30).join('<br>')}</div>
+   ${j.status==='done'&&!j.dry?`<div class="row" style="margin-top:16px"><button class="btn s" onclick="S.sub='pairs';render()">Çiftleri gör →</button></div>`:''}
+   ${j.status==='done'&&j.dry?`<div class="row" style="margin-top:16px"><button class="btn">CSV raporu indir</button></div>`:''}</div>`;}
+function pairsView(){
+  const pairs=FILES.filter(f=>f.pairId).map(o=>[o,byId(o.pairId)]);
+  const stale=S.lastConvert>S.lastBuild;
+  const inUse=id=>byId(id).u.length>0;
+  const sel=[...S.psel].map(byId);
+  const cell=(f,other)=>`<div class="side">${thumb(f,36)}<div style="min-width:0"><b>${f.name}</b><div class="small muted">${kb(f.kb)} · ${f.created}</div><div style="margin-top:2px">${usage(f)}</div></div></div>`;
+  const box=f=>{const dis=inUse(f.id);return `<input type="checkbox" ${S.psel.has(f.id)?'checked':''} ${dis?'disabled title="Kullanımda, silinemez"':''} onchange="this.checked?S.psel.add(${f.id}):S.psel.delete(${f.id});render()">`;};
+  return `${stale?`<div class="banner warn" style="margin-bottom:16px"><span>⚠</span><span style="flex:1"><b>Frontend henüz yeniden build edilmedi.</b> Son dönüşüm ${S.lastConvert}, son build ${S.lastBuild}. Canlı site hâlâ orijinal URL’leri kullanıyor; build almadan orijinal silersen görseller kırılır.</span><button class="btn s" onclick="S.lastBuild='2026-12-04 '+new Date().toLocaleTimeString('tr-TR').slice(0,5);render()">Build başlat</button></div>`:`<div class="banner ok" style="margin-bottom:16px"><span>✓</span><span>Son build (${S.lastBuild}) son dönüşümden sonra alındı. Kullanılmayan orijinalleri silmek güvenli.</span></div>`}
+   <div class="row" style="margin-bottom:12px"><span class="small muted">${pairs.length} çift (png/jpg/jpeg ↔ webp). Silmek istediklerini seç, seçmediklerin kalır.</span><button class="btn sm" style="margin-left:auto" onclick="${pairs.filter(p=>!inUse(p[0].id)).map(p=>`S.psel.add(${p[0].id})`).join(';')};render()">Kullanılmayan orijinalleri seç</button><button class="btn sm" onclick="S.psel.clear();render()">Seçimi temizle</button></div>
+   <div class="card" style="padding:0"><div class="pair head"><span></span><span>Orijinal</span><span></span><span></span><span>WebP</span></div>
+   ${pairs.map(([o,w])=>`<div class="pair"><span>${box(o)}</span>${cell(o)}<span class="arrow">→</span><span>${box(w)}</span>${cell(w)}</div>`).join('')}</div>
+   <p class="small muted">Kullanımda olan dosyanın kutucuğu kapalıdır. Orijinal bir yerde hâlâ kullanılıyorsa (ör. <i>basin-kiti-kapak.jpeg</i> metin içinde), önce o içerik düzeltilmeli.</p>
+   ${sel.length?`<div class="selbar"><b>${sel.length} dosya silinecek</b><span class="small" style="color:#c0c0cf">${kb(sel.reduce((a,f)=>a+f.kb,0))} bucket’tan kalkar</span><button class="btn d" ${stale?'title="Önce build alın"':''} onclick="if(${stale}&&!confirm('Frontend build alınmadı. Yine de silinsin mi?'))return;[...S.psel].forEach(id=>{const f=byId(id);FILES.splice(FILES.indexOf(f),1);FILES.forEach(x=>{if(x.pairId===id)delete x.pairId;if(x.pairOf===id)delete x.pairOf;});});S.psel.clear();S.toast='<b>Silindi</b><div class=small>Dosyalar media library ve bucket’tan kaldırıldı.</div>';render();setTimeout(()=>{S.toast=null;render()},3000)">Sil</button></div>`:''}`;
+}
+function webpTab(){
+  const cnt={todo:FILES.filter(f=>bulkClass(f)==='ok').length,pairs:FILES.filter(f=>f.pairId).length};
+  const j=S.job,live=j&&['running','throttled','paused'].includes(j.status);
+  return `<div class="row" style="margin-bottom:16px;justify-content:space-between"><div class="seg">
+    <button class="${S.sub==='todo'?'on':''}" onclick="S.sub='todo';render()">Dönüştürülebilir (${cnt.todo})</button>
+    <button class="${S.sub==='job'?'on':''}" onclick="S.sub='job';render()">İş ${live?`· %${jp()}`:j?'· bitti':''}</button>
+    <button class="${S.sub==='pairs'?'on':''}" onclick="S.sub='pairs';render()">Çiftler (${cnt.pairs})</button></div>
+    <span class="small muted">Performans ayarları: Settings → WebP Converter (super admin)</span></div>
+   ${{todo:todoView,job:jobView,pairs:pairsView}[S.sub]()}`;
+}
+function page(){
+  const j=S.job,live=j&&['running','throttled','paused'].includes(j.status);
+  return `<div class="shell"><nav class="nav"><div class="brand"><div class="logo">S</div><div><b>Paraşüt CMS</b><small>Workplace</small></div></div>
+   <a href="#" onclick="return false">Content Manager</a><a href="#" onclick="return false">Content-Type Builder</a><a href="#" class="on" onclick="return false">Media Library</a>
+   <h6>Plugins</h6><a href="#" onclick="return false">Website Updater</a><a href="#" onclick="return false">Redirects</a><h6>General</h6><a href="#" onclick="return false">Settings</a></nav>
+  <main class="main"><div class="ph"><div><h1>Media Library</h1><p>${FILES.length} varlık</p></div><div class="row">${live?`<button class="btn s" onclick="S.tab='webp';S.sub='job';render()">WebP işi %${jp()}</button>`:''}<button class="btn">+ Yeni klasör</button><button class="btn p" onclick="openUpload()">+ Yeni varlık ekle</button></div></div>
+   <div class="tabs"><button class="${S.tab==='assets'?'on':''}" onclick="S.tab='assets';render()">Varlıklar</button><button class="${S.tab==='webp'?'on':''} " onclick="S.tab='webp';render()"><span class="inj" style="padding:0 4px">WebP dönüşümü</span></button></div>
+   ${S.tab==='assets'?assetsTab():webpTab()}</main></div>
+   ${uploadModal()}${S.toast?`<div class="toast">${S.toast}</div>`:''}`;
+}
+
+/* ============ RENDER + SWITCHER ============ */
+function render(){
+  const a=document.activeElement;if(a&&a.type==='range'&&a.matches(':active'))return;
+  document.getElementById('app').innerHTML=page();
+  document.querySelectorAll('.log').forEach(e=>e.scrollTop=e.scrollHeight);
+  const k=Object.keys(VARIANTS);
+  document.getElementById('proto').innerHTML=`<button onclick="go(-1)">←</button><span><em>Upload modalı ${S.v}</em>${VARIANTS[S.v]}</span><button onclick="go(1)">→</button>`;
+}
+function go(d){const k=Object.keys(VARIANTS);S.v=k[(k.indexOf(S.v)+d+k.length)%k.length];const u=new URL(location);u.searchParams.set('variant',S.v);history.replaceState(null,'',u);if(S.modal){S.modal.gear=false;S.modal.menu=false;S.modal.perFile=false;}render();}
+document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select'))return;if(e.key==='ArrowLeft')go(-1);if(e.key==='ArrowRight')go(1);});
+render();
+</script>
+</body>
+</html>
