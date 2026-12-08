@@ -1,12 +1,12 @@
-# Toplu dönüşüm yerinde güncelleme değil, yeni kayıt + kullanım taşıma
+# Bulk conversion creates a new record and migrates usages instead of updating in place
 
-Toplu dönüşüm mevcut dosya kaydını yerinde WebP'ye çevirmez; ayrı bir WebP kopyası kaydı açar, Orijinal'in kullanımlarını (media alanı bağlantıları ve metin içi URL'ler) ona taşır ve Orijinal'i kullanımsız bırakır. Kullanıcı Media Library'de Çiftleri yan yana görüp neyi sileceğine kendisi karar vermek istiyor; ayrıca Geri alma kullanımları geri taşımaktan ibaret olur ve dosya kaybı riski olmaz.
+Bulk conversion does not overwrite an existing file record in place; it creates a separate WebP copy record, migrates the Original's usages (media field relations and inline text URLs) to it, and leaves the Original unused. Users want to inspect Pairs side by side in the Media Library and decide what to delete; reverting then becomes simply moving usages back with zero risk of data loss.
 
 ## Considered Options
 
-- **Yerinde güncelleme** (aynı kayıt, yeni dosya/URL): daha basit ve kullanım taşıma gerektirmez, ama Orijinal kaybolur, Çift gösterilemez ve geri dönüş için yedek gerekir. Terk edildi.
+- **In-place update** (same file record, new file/URL): simpler and needs no usage migration, but loses the Original, cannot present Pairs, and requires external backups to revert. Rejected.
 
 ## Consequences
 
-- Silinene kadar depolamada iki dosya durur; Orijinallerin temizliği her zaman kullanıcı seçimiyle yapılır.
-- v5 Content History anlık görüntüleri dosyalara id ile bağlıdır; Orijinal silinirse eski sürümlerde o görsel "eksik" görünür.
+- Both files occupy storage until deleted; cleaning up Originals is always an explicit user action.
+- Strapi v5 Content History snapshots reference files by ID; deleting an Original makes that image appear missing in older history versions.

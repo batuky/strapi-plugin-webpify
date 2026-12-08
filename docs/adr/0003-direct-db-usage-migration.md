@@ -1,7 +1,7 @@
-# Kullanım taşıma doğrudan veritabanında, lifecycle'sız
+# Direct database usage migration without content lifecycles
 
-Kullanım taşıma morph tablosunu (`files_related_morphs` / `files_related_mph`) ve metin alanlarını doğrudan veritabanında günceller; entityService / Document Service kullanılmaz, bu yüzden içerik lifecycle'ları tetiklenmez. Performans birinci öncelik: tüketici üretimde OOM ve GC kaynaklı yavaşlama yaşadı, ve servis katmanı her entry'yi tüm ilişkileriyle yükler. Lifecycle'a bağlı entegrasyonlar (Meilisearch reindex gibi) için etkilenen entry'lerin listesi bir `afterMigrate` config hook'una ve bir Strapi event'ine verilir.
+Usage migration updates the morph table (`files_related_morphs` / `files_related_mph`) and text columns directly in the database instead of going through `entityService` or the Document Service, so content lifecycle hooks are not triggered. Performance is the primary constraint: production consumers hit OOMs and GC stalls when the service layer loads every entry along with all of its relations. To support lifecycle-dependent integrations (such as search reindexing), the list of affected entries is passed to an `afterMigrate` config hook and emitted on a Strapi event (`webpify.migrated`).
 
 ## Consequences
 
-- Lifecycle'a güvenen üçüncü parti plugin'ler değişikliği kendiliğinden görmez; tüketicinin `afterMigrate` ile bağlaması gerekir. Bu README'de açıkça belirtilmeli.
+- Third-party plugins relying on content lifecycles will not observe migrated entries automatically; consumers must wire them through `afterMigrate` or `webpify.migrated`. This must be documented clearly in the README.

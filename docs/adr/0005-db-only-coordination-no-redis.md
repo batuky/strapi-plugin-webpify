@@ -1,3 +1,3 @@
-# Koordinasyon için Redis yok, sadece veritabanı
+# Database-only coordination, no Redis
 
-Çok pod'lu kurulumlarda Toplu dönüşümün tek pod'da çalışması plugin'in kendi tablosundaki heartbeat'li bir kilit satırıyla sağlanır; iş ve dosya durumu da veritabanında tutulur (kaldığı yerden devam, idempotent). Redis'in burada performans avantajı önemsiz ve genel amaçlı bir npm paketinde ek altyapı şartı kurulum yükü getirir. Yükleme seçimi için ayrı bir depoya gerek kalmadı (bkz. ADR 0004).
+In multi-pod deployments, ensuring only a single pod executes a bulk conversion job is handled by a heartbeat lock row in the plugin's own database table, and job/item progress is persisted in the database (resumable and idempotent). Redis offers negligible performance benefit here and would impose an extra infrastructure requirement on a general-purpose npm package. Per-upload choices need no shared store at all (see ADR 0004).

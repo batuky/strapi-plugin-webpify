@@ -1,3 +1,3 @@
-# Strapi v4 ve v5 için tek npm adı altında monorepo
+# Single npm package name with a monorepo for Strapi v4 and v5
 
-Plugin hem Strapi v4 hem v5'i destekler. `strapi-plugin-component-copier` ile aynı düzeni kullanırız: pnpm monorepo, `packages/core` (Strapi'den bağımsız dönüştürme, URL değiştirme, tarama), `packages/strapi-v4`, `packages/strapi-v5`. Tek npm adı `strapi-plugin-webpify`; `1.x` v4 için (dist-tag `strapi-v4`), `2.x` v5 için (dist-tag `latest`). Gerekçe ve alternatifler: component-copier `docs/adr/0002-monorepo-dual-major-version-packaging.md`.
+The plugin supports both Strapi v4 and v5 using the same layout as `strapi-plugin-component-copier`: a pnpm monorepo with `packages/core` (Strapi-agnostic conversion, URL rewriting, and job runner), `packages/strapi-v4`, and `packages/strapi-v5`. Both tracks publish under the single npm name `strapi-plugin-webpify` — `1.x` for v4 (dist-tag `strapi-v4`) and `2.x` for v5 (dist-tag `latest`). Rationale and considered alternatives follow `strapi-plugin-component-copier`'s `docs/adr/0002-monorepo-dual-major-version-packaging.md`.

@@ -1,55 +1,46 @@
 # Webpify
 
-Strapi Media Library içindeki png/jpg/jpeg görselleri WebP'ye çeviren plugin. Yüklemede dönüştürür; mevcut medyayı orijinali koruyarak çiftlere dönüştürür ve kullanımları taşır.
+Strapi plugin that converts PNG, JPG, and JPEG images in the Media Library to WebP. It converts new images on upload, and turns existing media into tracked pairs by keeping the original and migrating its usages.
 
 ## Language
 
-### Dosyalar
+### Files
 
-**Orijinal**:
-Dönüştürülen png, jpg veya jpeg medya dosyası.
-_EN_: Original
-_Avoid_: Kaynak, eski dosya
+**Original**:
+A PNG, JPG, or JPEG media file targeted for conversion.
+_Avoid_: Source, old file
 
-**WebP kopyası**:
-Toplu dönüşümün bir Orijinal'den ürettiği ayrı WebP medya dosyası.
-_EN_: WebP copy
-_Avoid_: Türev, varyant, format (Strapi'de "format" thumbnail/small/medium/large boyutları demektir)
+**WebP copy**:
+A separate WebP media file created from an Original during bulk conversion.
+_Avoid_: Derivative, variant, format (in Strapi, "format" means responsive sizes like thumbnail/small/medium/large)
 
-**Çift**:
-Toplu dönüşümün kaydettiği Orijinal → WebP kopyası bağı. Adları benzeyen ama plugin'in üretmediği dosyalar Çift değildir.
-_EN_: Pair
-_Avoid_: Duplicate, kopya (gerçek içerik kopyası anlamında)
+**Pair**:
+The Original → WebP copy link recorded by bulk conversion. Files that happen to share a similar name without being created by the plugin are not a Pair.
+_Avoid_: Duplicate, copy (in the sense of a duplicated content entry)
 
-### Kullanım
+### Usage
 
-**Kullanım**:
-Bir içerik kaydından bir dosyaya verilen bağlantı; ya bir media alanı bağlantısı ya da metin içindeki URL'si.
-_EN_: Usage
-_Avoid_: Referans, ilişki
+**Usage**:
+A reference from a content entry to a media file, either through a media field relation or an inline URL in a text field.
+_Avoid_: Reference, relation
 
-**Kullanım taşıma**:
-Bir Orijinal'in tüm kullanımlarını WebP kopyasına aktarmak.
-_EN_: Usage migration
-_Avoid_: Değiştirme, replace
+**Usage migration**:
+Moving all usages of an Original to its WebP copy.
+_Avoid_: Replacement, replace
 
-**Geri alma**:
-Bir Çift'te kullanımları WebP kopyasından Orijinal'e geri taşıyıp WebP kopyasını kaldırmak.
-_EN_: Revert
+**Revert**:
+Moving usages in a Pair back from the WebP copy to the Original and deleting the WebP copy.
 _Avoid_: Undo, rollback
 
-### Dönüşüm
+### Conversion
 
-**Yükleme anı dönüşümü**:
-Yüklenen görselin Strapi'ye girmeden WebP'ye çevrilmesi; Orijinal saklanmaz, Çift oluşmaz.
-_EN_: Upload-time conversion
-_Avoid_: Otomatik dönüşüm
+**Upload-time conversion**:
+Converting an uploaded image to WebP before it is persisted in Strapi; the Original is not kept and no Pair is created.
+_Avoid_: Automatic conversion
 
-**Aday**:
-Toplu dönüşüme girebilecek Orijinal; hariç tutulan bir klasörde olmayan ve henüz Çift'i bulunmayan png, jpg veya jpeg dosyası.
-_EN_: Candidate
+**Candidate**:
+An Original eligible for bulk conversion: a PNG, JPG, or JPEG file not in an excluded folder and without an existing Pair.
 
-**Toplu dönüşüm**:
-Media Library'de zaten bulunan Orijinaller için WebP kopyası üretip kullanımları taşıyan iş.
-_EN_: Bulk conversion
+**Bulk conversion**:
+A background job that creates WebP copies for existing Originals in the Media Library and migrates their usages.
 _Avoid_: Migration, batch job
