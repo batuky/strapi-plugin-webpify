@@ -25,6 +25,15 @@ export function BulkPage() {
       async job(id) {
         return (await get(`${BASE}/jobs/${id}`)).data.data;
       },
+      async pause(id) {
+        return (await post(`${BASE}/jobs/${id}/pause`)).data.data;
+      },
+      async resume(id) {
+        return (await post(`${BASE}/jobs/${id}/resume`)).data.data;
+      },
+      async cancel(id) {
+        return (await post(`${BASE}/jobs/${id}/cancel`)).data.data;
+      },
     }),
     [get, post],
   );

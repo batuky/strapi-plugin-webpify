@@ -83,6 +83,8 @@ describe('settings page API', () => {
       { excludedFolders: 'a' },
       { keepIfLarger: 1 },
       { maxSyncMB: 1 },
+      { heapPauseRatio: 0.8 },
+      { lockTtlMs: 5000 },
     ]) {
       expect((await app.admin.put(URL_, body)).status, JSON.stringify(body)).toBe(400);
     }
@@ -93,5 +95,6 @@ describe('settings page API', () => {
 describe('config validation', () => {
   it('refuses to boot with an invalid webpify config', async () => {
     await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
+    await expect(bootApp({ webpify: { heapPauseRatio: 0.5, heapResumeRatio: 0.6 } })).rejects.toThrow(/heapResumeRatio/i);
   });
 });

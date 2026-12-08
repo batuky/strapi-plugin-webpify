@@ -39,4 +39,10 @@ export const contentTypes = {
     status: { type: 'string', required: true },
     reason: { type: 'text' },
   }),
+  lock: schema('lock', 'locks', {
+    name: { type: 'string', required: true, unique: true },
+    ownerId: { type: 'string', required: true },
+    heartbeatAt: { type: 'biginteger', required: true },
+    expiresAt: { type: 'biginteger', required: true },
+  }),
 };

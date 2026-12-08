@@ -61,7 +61,13 @@ export function installUploadHook(strapi: any): void {
       outcomes.delete(p);
     });
 
-  const originalUpload = uploadService.upload;
+const ORIG_UPLOAD = Symbol.for('webpify.v5.originalUpload');
+const ORIG_REPLACE = Symbol.for('webpify.v5.originalReplace');
+const ORIG_OPTIMIZE = Symbol.for('webpify.v5.originalOptimize');
+
+const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key]);
+
+  const originalUpload = originalOf(uploadService, 'upload', ORIG_UPLOAD);
   uploadService.upload = async function (this: unknown, params: any, ...rest: unknown[]) {
     const info = params?.data?.fileInfo;
     const paths = remember(params?.files, Array.isArray(info) ? info : [info], false);
@@ -80,7 +86,7 @@ export function installUploadHook(strapi: any): void {
     }
   };
 
-  const originalReplace = uploadService.replace;
+  const originalReplace = originalOf(uploadService, 'replace', ORIG_REPLACE);
   uploadService.replace = async function (this: unknown, id: unknown, params: any, ...rest: unknown[]) {
     // Replace media never converts (user decision): the file keeps its own format.
     const paths = remember(params?.file, [], true);
@@ -94,7 +100,7 @@ export function installUploadHook(strapi: any): void {
     }
   };
 
-  const originalOptimize = imageService.optimize;
+  const originalOptimize = originalOf(imageService, 'optimize', ORIG_OPTIMIZE);
   imageService.optimize = async function (this: unknown, file: any) {
     const key = filepathOf(file) as string;
     const keep = (reason: string, level: 'info' | 'debug' = 'info') => {

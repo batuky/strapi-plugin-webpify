@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import {
   type JobStore,
 } from '@strapi-plugin-webpify/core';
 import { allCandidateIds, candidateWhere, FILE_UID, PAIR_UID, type CandidateFilter } from './candidates';
+import { createDbJobLock, type DbJobLock } from './lock';
 import { resolveSettings } from './settings';
 import { rewriteTextUrls } from './text-urls';
 import { findUsageEntries, mergeUsageEntries, moveUsages, resolveOwnerEntries, type UsageEntry } from './usage';
@@ -31,7 +33,7 @@ export interface JobRequest {
   filter?: CandidateFilter;
 }
 
-/** JobStore backed by the plugin's own tables (job, job-item). #17 adds restart recovery on top. */
+/** JobStore backed by the plugin's own tables (job, job-item). */
 export function createDbJobStore(strapi: any): JobStore {
   return {
     async loadItems(jobId) {
@@ -49,22 +51,6 @@ export function createDbJobStore(strapi: any): JobStore {
         where: { id: Number(jobId) },
         data: { status: state.status, pauseReason: state.pauseReason ?? null },
       });
-    },
-  };
-}
-
-/** In-process lock: jobs run one after another. Cross-instance locking belongs to #17 (ADR 0005). */
-function createSerialLock(tail: { p: Promise<void> }): JobLock {
-  let release: () => void = () => {};
-  return {
-    async acquire() {
-      const previous = tail.p;
-      tail.p = new Promise<void>((r) => (release = r));
-      await previous;
-      return true;
-    },
-    async release() {
-      release();
     },
   };
 }
@@ -172,17 +158,204 @@ export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutc
 }
 
 export interface BulkService {
+  readonly ownerId: string;
   start(request: JobRequest): Promise<number>;
   view(jobId: number): Promise<any | null>;
+  pause(jobId: number): Promise<any | null>;
+  resume(jobId: number): Promise<any | null>;
+  cancel(jobId: number): Promise<any | null>;
+  recover(): Promise<void>;
+  shutdown(opts?: { releaseLock?: boolean }): Promise<void>;
   runner(jobId: number): JobRunner | undefined;
 }
 
-export function createBulkService(strapi: any): BulkService {
+interface ActiveRun {
+  jobId: number;
+  runner: JobRunner;
+  lock: DbJobLock;
+  abortSleep: () => void;
+  detach: (releaseLock: boolean) => void;
+  done: Promise<void>;
+}
+
+function readHeap(strapi: any): { used: number; limit: number } {
+  const injected = strapi.config.get('plugin::webpify.memoryProbe');
+  if (typeof injected === 'function') return injected();
+  if (injected && typeof injected.read === 'function') return injected.read();
+  const s = v8.getHeapStatistics();
+  return { used: s.used_heap_size, limit: s.heap_size_limit };
+}
+
+export function createBulkService(strapi: any, opts: { ownerId?: string } = {}): BulkService {
+  const ownerId = opts.ownerId ?? crypto.randomUUID();
   const store = createDbJobStore(strapi);
-  const tail = { p: Promise.resolve() };
-  const runners = new Map<number, JobRunner>();
+  let active: ActiveRun | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let draining = false;
+  let stopped = false;
+
+  const clearRetry = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleRetry = (delayMs: number) => {
+    if (stopped || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void drain();
+    }, delayMs);
+    retryTimer.unref?.();
+  };
+
+  const drain = async (): Promise<void> => {
+    if (stopped || active || draining) return;
+    draining = true;
+    try {
+      const next = await strapi.db.query(JOB_UID).findMany({
+        where: {
+          $or: [{ status: 'queued' }, { status: 'running' }, { status: 'paused', pauseReason: 'heap' }],
+        },
+        orderBy: { id: 'asc' },
+        limit: 1,
+      });
+      if (!next.length || stopped) {
+        clearRetry();
+        return;
+      }
+
+      const job = next[0];
+      const settings = await resolveSettings(strapi);
+      const lock = createDbJobLock(strapi, {
+        ownerId,
+        ttlMs: settings.lockTtlMs,
+        heartbeatMs: settings.lockHeartbeatMs,
+      });
+
+      let detached = false;
+      let keepLockOnDetach = false;
+      const sleepers = new Set<() => void>();
+      const abortSleep = () => {
+        for (const wake of [...sleepers]) wake();
+        sleepers.clear();
+      };
+
+      const guardedStore: JobStore = {
+        loadItems: (id) => store.loadItems(id),
+        saveItem: (id, item) => store.saveItem(id, item),
+        saveJob: async (id, state) => {
+          if (detached) return;
+          await store.saveJob(id, state);
+        },
+      };
+
+      const guardedLock: JobLock = {
+        acquire: () => lock.acquire(),
+        release: async () => {
+          if (keepLockOnDetach) {
+            lock.stopHeartbeat();
+            return;
+          }
+          await lock.release();
+        },
+      };
+
+      const runner = createJobRunner({
+        jobId: String(job.id),
+        store: guardedStore,
+        lock: guardedLock,
+        clock: {
+          sleep: (ms) =>
+            ms <= 0 || detached
+              ? Promise.resolve()
+              : new Promise<void>((resolve) => {
+                  const finish = () => {
+                    clearTimeout(t);
+                    sleepers.delete(finish);
+                    resolve();
+                  };
+                  const t = setTimeout(finish, ms);
+                  t.unref?.();
+                  sleepers.add(finish);
+                }),
+        },
+        memory: { read: () => readHeap(strapi) },
+        processItem: (item: JobItem) => migrateFile(strapi, Number(item.id)),
+        concurrency: settings.concurrency,
+        delayBetweenFilesMs: settings.delayBetweenFilesMs,
+        heapPauseRatio: settings.heapPauseRatio,
+        heapResumeRatio: settings.heapResumeRatio,
+        heapPollMs: settings.heapPollMs,
+      });
+
+      let runOutcome: string | undefined;
+      const done = runner
+        .run()
+        .then((res) => {
+          runOutcome = res;
+        })
+        .catch((err: Error) => {
+          if (!detached) strapi.log.error(`[webpify] job ${job.id} crashed: ${err.message}`);
+        })
+        .finally(() => {
+          abortSleep();
+          if (active?.jobId === job.id) active = null;
+          if (stopped) return;
+          if (runOutcome === 'queued') {
+            scheduleRetry(settings.lockRetryMs);
+          } else {
+            void drain();
+          }
+        });
+
+      active = {
+        jobId: job.id,
+        runner,
+        lock,
+        abortSleep,
+        detach: (releaseLock) => {
+          detached = true;
+          keepLockOnDetach = !releaseLock;
+          if (!releaseLock) lock.stopHeartbeat();
+          runner.cancel();
+          abortSleep();
+        },
+        done,
+      };
+    } finally {
+      draining = false;
+    }
+  };
+
+  const view = async (jobId: number) => {
+    const job = await strapi.db.query(JOB_UID).findOne({ where: { id: jobId } });
+    if (!job) return null;
+    const rows = await strapi.db.query(ITEM_UID).findMany({ where: { jobId }, orderBy: { id: 'asc' } });
+    const fileIds = rows.map((r: any) => r.fileId);
+    const files = fileIds.length
+      ? await strapi.db.query(FILE_UID).findMany({ where: { id: { $in: fileIds } }, select: ['id', 'name'] })
+      : [];
+    const names = new Map<number, string>(files.map((f: any) => [f.id, f.name]));
+    const counts = { total: rows.length, pending: 0, done: 0, skipped: 0, failed: 0 };
+    for (const r of rows) counts[r.status as 'pending' | 'done' | 'skipped' | 'failed']++;
+    return {
+      id: job.id,
+      status: job.status,
+      pauseReason: job.pauseReason ?? undefined,
+      counts,
+      items: rows.map((r: any) => ({
+        fileId: r.fileId,
+        fileName: names.get(r.fileId),
+        status: r.status,
+        reason: r.reason ?? undefined,
+      })),
+    };
+  };
 
   return {
+    ownerId,
     async start(request) {
       const ids = request.all
         ? await allCandidateIds(strapi, request.filter ?? {})
@@ -191,43 +364,62 @@ export function createBulkService(strapi: any): BulkService {
       for (const fileId of ids) {
         await strapi.db.query(ITEM_UID).create({ data: { jobId: job.id, fileId, status: 'pending' } });
       }
-      const settings = (await resolveSettings(strapi)) as any;
-      const runner = createJobRunner({
-        jobId: String(job.id),
-        store,
-        lock: createSerialLock(tail),
-        clock: { sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
-        memory: {
-          read: () => {
-            const s = v8.getHeapStatistics();
-            return { used: s.used_heap_size, limit: s.heap_size_limit };
-          },
-        },
-        processItem: (item: JobItem) => migrateFile(strapi, Number(item.id)),
-        concurrency: settings.concurrency,
-        delayBetweenFilesMs: settings.delayBetweenFilesMs,
-      });
-      runners.set(job.id, runner);
-      void runner
-        .run()
-        .catch((err: Error) => strapi.log.error(`[webpify] job ${job.id} crashed: ${err.message}`))
-        .finally(() => runners.delete(job.id));
+      void drain();
       return job.id;
     },
-    async view(jobId) {
+    view,
+    async pause(jobId) {
       const job = await strapi.db.query(JOB_UID).findOne({ where: { id: jobId } });
       if (!job) return null;
-      const rows = await strapi.db.query(ITEM_UID).findMany({ where: { jobId }, orderBy: { id: 'asc' } });
-      const counts = { total: rows.length, pending: 0, done: 0, skipped: 0, failed: 0 };
-      for (const r of rows) counts[r.status as 'pending' | 'done' | 'skipped' | 'failed']++;
-      return {
-        id: job.id,
-        status: job.status,
-        pauseReason: job.pauseReason ?? undefined,
-        counts,
-        items: rows.map((r: any) => ({ fileId: r.fileId, status: r.status, reason: r.reason ?? undefined })),
-      };
+      if (job.status === 'completed' || job.status === 'cancelled') return view(jobId);
+      if (active?.jobId === jobId) {
+        active.runner.pause();
+        await store.saveJob(String(jobId), { status: 'paused', pauseReason: 'user' });
+      } else if (job.status === 'queued' || job.status === 'running') {
+        await store.saveJob(String(jobId), { status: 'paused', pauseReason: 'user' });
+      }
+      return view(jobId);
     },
-    runner: (jobId) => runners.get(jobId),
+    async resume(jobId) {
+      const job = await strapi.db.query(JOB_UID).findOne({ where: { id: jobId } });
+      if (!job) return null;
+      if (job.status === 'completed' || job.status === 'cancelled') return view(jobId);
+      if (active?.jobId === jobId) {
+        active.runner.resume();
+        if (job.status === 'paused') await store.saveJob(String(jobId), { status: 'running' });
+      } else if (job.status === 'paused') {
+        await store.saveJob(String(jobId), { status: 'queued' });
+        void drain();
+      }
+      return view(jobId);
+    },
+    async cancel(jobId) {
+      const job = await strapi.db.query(JOB_UID).findOne({ where: { id: jobId } });
+      if (!job) return null;
+      if (job.status === 'completed' || job.status === 'cancelled') return view(jobId);
+      if (active?.jobId === jobId) {
+        active.runner.cancel();
+        active.abortSleep();
+        await store.saveJob(String(jobId), { status: 'cancelled' });
+      } else {
+        await store.saveJob(String(jobId), { status: 'cancelled' });
+      }
+      return view(jobId);
+    },
+    async recover() {
+      if (stopped) return;
+      await drain();
+    },
+    async shutdown(shutdownOpts = {}) {
+      const releaseLock = shutdownOpts.releaseLock ?? true;
+      stopped = true;
+      clearRetry();
+      const current = active;
+      if (current) {
+        current.detach(releaseLock);
+        await current.done;
+      }
+    },
+    runner: (jobId) => (active?.jobId === jobId ? active.runner : undefined),
   };
 }
