@@ -177,6 +177,13 @@ describe('bulk conversion job', () => {
     expect((await reader.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(200);
     expect((await reader.get('/webpify/jobs')).status).toBe(200);
     expect((await convertOnly.get('/webpify/jobs')).status).toBe(403);
+
+    // Control routes wire to the core module: finished job returns 200 view, unknown returns 404.
+    const finished = await runJob({ fileIds: [] });
+    const afterCancel = await app.admin.post(`/webpify/jobs/${finished.id}/cancel`);
+    expect(afterCancel.status).toBe(200);
+    expect(afterCancel.body.data.status).toBe('completed');
+    expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
   });
 
   it('does not enforce sync upload thresholds (maxSyncMB / maxSyncMegapixels) during bulk conversion and sanitizes filenames', async () => {

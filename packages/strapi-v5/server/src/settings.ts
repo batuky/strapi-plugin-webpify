@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   heapPollMs: 1000,
   lockTtlMs: 30_000,
   lockHeartbeatMs: 10_000,
-  lockRetryMs: 1000,
+  lockRetryMs: 15_000,
 };
 
 /** Keys an admin may override from the settings page (stored in the plugin store). */

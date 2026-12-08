@@ -1,0 +1,529 @@
+import knex, { type Knex } from 'knex';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createBulkConversionJob,
+  createContentTypes,
+  DEFAULT_JOB_SETTINGS,
+  DEFAULT_JOB_TABLES,
+  type BulkConversionJob,
+  type BulkConversionJobOptions,
+  type ContentTypeSchema,
+  type ItemOutcome,
+  type JobClock,
+  type JobView,
+} from '../src/index';
+
+const toSnake = (s: string) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+
+async function createTablesFromSchemas(db: Knex): Promise<void> {
+  const types = createContentTypes();
+  for (const def of Object.values(types)) {
+    const schema: ContentTypeSchema = def.schema;
+    await db.schema.createTable(schema.collectionName, (t) => {
+      t.increments('id').primary();
+      for (const [attrName, attr] of Object.entries(schema.attributes)) {
+        const colName = toSnake(attrName);
+        let col: Knex.ColumnBuilder;
+        switch (attr.type) {
+          case 'integer':
+            col = t.integer(colName);
+            break;
+          case 'biginteger':
+            col = t.bigInteger(colName);
+            break;
+          case 'string':
+            col = t.string(colName);
+            break;
+          case 'text':
+            col = t.text(colName);
+            break;
+          case 'json':
+            col = t.json(colName);
+            break;
+        }
+        if (attr.default !== undefined) col.defaultTo(attr.default);
+      }
+    });
+  }
+}
+
+interface ScheduledTimer {
+  id: number;
+  at: number;
+  interval?: number;
+  fn: () => void;
+  cancelled: boolean;
+}
+
+class FakeClock implements JobClock {
+  private currentTime = 1_000_000;
+  private nextId = 1;
+  private timers: ScheduledTimer[] = [];
+
+  now(): number {
+    return this.currentTime;
+  }
+
+  sleep(ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.setTimeout(resolve, ms);
+    });
+  }
+
+  setTimeout(fn: () => void, ms: number): unknown {
+    const timer: ScheduledTimer = {
+      id: this.nextId++,
+      at: this.currentTime + Math.max(0, ms),
+      fn,
+      cancelled: false,
+    };
+    this.timers.push(timer);
+    return timer.id;
+  }
+
+  clearTimeout(handle: unknown): void {
+    const t = this.timers.find((x) => x.id === handle);
+    if (t) t.cancelled = true;
+  }
+
+  setInterval(fn: () => void, ms: number): unknown {
+    const interval = Math.max(1, ms);
+    const timer: ScheduledTimer = {
+      id: this.nextId++,
+      at: this.currentTime + interval,
+      interval,
+      fn,
+      cancelled: false,
+    };
+    this.timers.push(timer);
+    return timer.id;
+  }
+
+  clearInterval(handle: unknown): void {
+    this.clearTimeout(handle);
+  }
+
+  async flushMicrotasks(turns = 12): Promise<void> {
+    for (let i = 0; i < turns; i++) {
+      await Promise.resolve();
+    }
+  }
+
+  async advance(ms: number): Promise<void> {
+    const target = this.currentTime + ms;
+    while (true) {
+      await this.flushMicrotasks();
+      const due = this.timers
+        .filter((t) => !t.cancelled && t.at <= target)
+        .sort((a, b) => a.at - b.at || a.id - b.id);
+      const next = due[0];
+      if (!next) break;
+      this.currentTime = next.at;
+      if (next.interval !== undefined) {
+        next.at += next.interval;
+      } else {
+        next.cancelled = true;
+      }
+      next.fn();
+    }
+    this.currentTime = target;
+    await this.flushMicrotasks();
+  }
+}
+
+async function waitForView(
+  job: BulkConversionJob,
+  jobId: number,
+  clock: FakeClock,
+  pred: (v: JobView) => boolean,
+  stepMs = 10,
+  maxSteps = 200,
+): Promise<JobView> {
+  for (let i = 0; i < maxSteps; i++) {
+    await clock.flushMicrotasks();
+    const v = await job.view(jobId);
+    if (v && pred(v)) return v;
+    await clock.advance(stepMs);
+  }
+  const last = await job.view(jobId);
+  throw new Error(`waitForView timed out; last view: ${JSON.stringify(last)}`);
+}
+
+describe('Bulk conversion job module', () => {
+  const openDbs: Knex[] = [];
+  const openJobs: BulkConversionJob[] = [];
+
+  afterEach(async () => {
+    for (const j of openJobs.splice(0)) {
+      await j.stop();
+    }
+    for (const db of openDbs.splice(0)) {
+      await db.destroy();
+    }
+  });
+
+  async function setup(overrides: Partial<BulkConversionJobOptions> = {}) {
+    const db = knex({
+      client: 'better-sqlite3',
+      connection: { filename: ':memory:' },
+      useNullAsDefault: true,
+    });
+    openDbs.push(db);
+    await createTablesFromSchemas(db);
+
+    const clock = new FakeClock();
+    const processed: number[] = [];
+    const memory = { read: () => ({ used: 10, limit: 100 }) };
+
+    const makeJob = (extra: Partial<BulkConversionJobOptions> = {}) => {
+      const instance = createBulkConversionJob({
+        knex: db,
+        tables: DEFAULT_JOB_TABLES,
+        isCandidate: () => true,
+        processItem: async (fileId): Promise<ItemOutcome> => {
+          processed.push(fileId);
+          return { status: 'done' };
+        },
+        settings: { delayBetweenFilesMs: 0 },
+        clock,
+        memoryProbe: memory,
+        ...overrides,
+        ...extra,
+      });
+      openJobs.push(instance);
+      return instance;
+    };
+
+    const job = makeJob();
+    return { db, clock, processed, job, makeJob };
+  }
+
+  it('has default lock timings of 30s TTL, 10s heartbeat, and 15s retry', () => {
+    expect(DEFAULT_JOB_SETTINGS.lockTtlMs).toBe(30_000);
+    expect(DEFAULT_JOB_SETTINGS.lockHeartbeatMs).toBe(10_000);
+    expect(DEFAULT_JOB_SETTINGS.lockRetryMs).toBe(15_000);
+  });
+
+  it('happy path: creates a job, processes all items, completes, and exposes view/list', async () => {
+    const { clock, processed, job } = await setup();
+
+    const jobId = await job.create([10, 20, 30], { source: 'test' });
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+
+    expect(processed).toEqual([10, 20, 30]);
+    expect(completed).toEqual({
+      id: jobId,
+      status: 'completed',
+      counts: { total: 3, pending: 0, done: 3, skipped: 0, failed: 0 },
+      items: [
+        { fileId: 10, status: 'done' },
+        { fileId: 20, status: 'done' },
+        { fileId: 30, status: 'done' },
+      ],
+    });
+
+    const listed = await job.list(10);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toEqual(completed);
+    expect(await job.view(999999)).toBeNull();
+  });
+
+  it('marks throwing items failed with reason, records skipped items, and continues the job', async () => {
+    const { clock, processed, job } = await setup({
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        if (fileId === 1) throw new Error('corrupt image');
+        if (fileId === 2) return { status: 'skipped', reason: 'paired' };
+        return { status: 'done' };
+      },
+    });
+
+    const jobId = await job.create([1, 2, 3]);
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+
+    expect(processed).toEqual([1, 2, 3]);
+    expect(completed.counts).toEqual({ total: 3, pending: 0, done: 1, skipped: 1, failed: 1 });
+    expect(completed.items).toEqual([
+      { fileId: 1, status: 'failed', reason: 'corrupt image' },
+      { fileId: 2, status: 'skipped', reason: 'paired' },
+      { fileId: 3, status: 'done' },
+    ]);
+  });
+
+  it('create() excludes non-Candidates and deduplicates fileIds', async () => {
+    const candidates = new Set([2, 4]);
+    const { clock, processed, job } = await setup({
+      isCandidate: async (fileId) => candidates.has(fileId),
+    });
+
+    const jobId = await job.create([1, 2, 3, 2, 4, 5]);
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+
+    expect(processed).toEqual([2, 4]);
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(completed.items.map((i) => i.fileId)).toEqual([2, 4]);
+  });
+
+  it('pauses, resumes, and cancels an active job, and control() on a finished job returns the view unchanged', async () => {
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let continueFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      continueFirst = resolve;
+    });
+
+    const { clock, processed, job } = await setup({
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        if (fileId === 1) {
+          releaseFirst();
+          await firstGate;
+        }
+        return { status: 'done' };
+      },
+    });
+
+    const jobId = await job.create([1, 2, 3]);
+    await firstStarted;
+
+    const paused = await job.control(jobId, 'pause');
+    expect(paused?.status).toBe('paused');
+    expect(paused?.pauseReason).toBe('user');
+
+    continueFirst();
+    await clock.advance(50);
+    expect(processed).toEqual([1]);
+
+    const resumed = await job.control(jobId, 'resume');
+    expect(resumed?.status).toBe('running');
+
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+    expect(processed).toEqual([1, 2, 3]);
+
+    // Control on completed job returns view unchanged.
+    expect(await job.control(jobId, 'pause')).toEqual(completed);
+    expect(await job.control(jobId, 'resume')).toEqual(completed);
+    expect(await job.control(jobId, 'cancel')).toEqual(completed);
+    expect(await job.control(999999, 'cancel')).toBeNull();
+
+    // Cancel a second job midway and verify control on cancelled job returns view unchanged.
+    let releaseSecond!: () => void;
+    const secondStarted = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    let continueSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      continueSecond = resolve;
+    });
+    const { clock: clock2, processed: processed2, job: job2 } = await setup({
+      processItem: async (fileId) => {
+        processed2.push(fileId);
+        if (fileId === 10) {
+          releaseSecond();
+          await secondGate;
+        }
+        return { status: 'done' };
+      },
+    });
+
+    const jobId2 = await job2.create([10, 20, 30]);
+    await secondStarted;
+    const cancelled = await job2.control(jobId2, 'cancel');
+    expect(cancelled?.status).toBe('cancelled');
+    continueSecond();
+    await clock2.advance(50);
+
+    const finalCancelled = (await job2.view(jobId2))!;
+    expect(finalCancelled.status).toBe('cancelled');
+    expect(finalCancelled.counts.done).toBe(1);
+    expect(finalCancelled.counts.pending).toBe(2);
+    expect(await job2.control(jobId2, 'resume')).toEqual(finalCancelled);
+    expect(await job2.control(jobId2, 'pause')).toEqual(finalCancelled);
+  });
+
+  it('pauses on heap pressure and resumes below heapResumeRatio (with hysteresis)', async () => {
+    let heap = { used: 80, limit: 100 }; // 0.8 >= 0.7
+    const { clock, processed, job } = await setup({
+      memoryProbe: { read: () => heap },
+      settings: {
+        delayBetweenFilesMs: 0,
+        heapPauseRatio: 0.7,
+        heapResumeRatio: 0.5,
+        heapPollMs: 100,
+      },
+    });
+
+    const jobId = await job.create([1, 2]);
+    const heapPaused = await waitForView(
+      job,
+      jobId,
+      clock,
+      (v) => v.status === 'paused' && v.pauseReason === 'heap',
+    );
+    expect(heapPaused.counts.done).toBe(0);
+    expect(processed).toEqual([]);
+
+    // Hysteresis: 0.6 is below pauseRatio (0.7) but >= resumeRatio (0.5), must stay paused.
+    heap = { used: 60, limit: 100 };
+    await clock.advance(300);
+    const stillPaused = (await job.view(jobId))!;
+    expect(stillPaused.status).toBe('paused');
+    expect(stillPaused.pauseReason).toBe('heap');
+    expect(processed).toEqual([]);
+
+    // Below resumeRatio (0.4 < 0.5): resumes and completes.
+    heap = { used: 40, limit: 100 };
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2]);
+  });
+
+  it('restart recovery resumes running jobs without reprocessing done items', async () => {
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let continueFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      continueFirst = resolve;
+    });
+
+    const { clock, processed, job: pod1, makeJob } = await setup({
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        if (fileId === 1) {
+          releaseFirst();
+          await firstGate;
+        }
+        return { status: 'done' };
+      },
+    });
+
+    const jobId = await pod1.create([1, 2, 3]);
+    await firstStarted;
+    const stopping = pod1.stop();
+    continueFirst();
+    await stopping;
+
+    const afterStop = (await pod1.view(jobId))!;
+    expect(afterStop.status).toBe('running');
+    expect(afterStop.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+
+    const pod2 = makeJob({
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        return { status: 'done' };
+      },
+    });
+    await pod2.start();
+    const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2, 3]);
+  });
+
+  it('restart recovery resumes queued and heap-paused jobs, and leaves user-paused jobs paused', async () => {
+    // 1. User-paused job created on pod1, stopped, then pod2 starts -> must stay paused.
+    let heap = { used: 80, limit: 100 };
+    const { clock, processed, job: pod1, makeJob } = await setup({
+      memoryProbe: { read: () => heap },
+      settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+    });
+
+    // Job A enters heap-paused on pod1.
+    const heapJobId = await pod1.create([1, 2]);
+    await waitForView(pod1, heapJobId, clock, (v) => v.status === 'paused' && v.pauseReason === 'heap');
+
+    // Job B is queued behind Job A; Job C is queued then user-paused.
+    const queuedJobId = await pod1.create([3]);
+    const userPausedJobId = await pod1.create([4]);
+    await pod1.control(userPausedJobId, 'pause');
+
+    expect((await pod1.view(queuedJobId))?.status).toBe('queued');
+    expect((await pod1.view(userPausedJobId))?.status).toBe('paused');
+    expect((await pod1.view(userPausedJobId))?.pauseReason).toBe('user');
+
+    await pod1.stop();
+
+    // Restart with low heap on pod2.
+    heap = { used: 20, limit: 100 };
+    const pod2 = makeJob({
+      memoryProbe: { read: () => heap },
+      settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+    });
+    await pod2.start();
+
+    // Heap-paused and queued jobs both resume and complete.
+    const heapDone = await waitForView(pod2, heapJobId, clock, (v) => v.status === 'completed');
+    const queuedDone = await waitForView(pod2, queuedJobId, clock, (v) => v.status === 'completed');
+    expect(heapDone.counts.done).toBe(2);
+    expect(queuedDone.counts.done).toBe(1);
+
+    // User-paused job stays paused.
+    await clock.advance(500);
+    const stillUserPaused = (await pod2.view(userPausedJobId))!;
+    expect(stillUserPaused.status).toBe('paused');
+    expect(stillUserPaused.pauseReason).toBe('user');
+    expect(processed).toEqual([1, 2, 3]);
+
+    // Explicitly resuming it completes it.
+    await pod2.control(userPausedJobId, 'resume');
+    const userResumedDone = await waitForView(pod2, userPausedJobId, clock, (v) => v.status === 'completed');
+    expect(userResumedDone.counts.done).toBe(1);
+    expect(processed).toEqual([1, 2, 3, 4]);
+  });
+
+  it('retries acquiring the lock every lockRetryMs when another pod holds it', async () => {
+    let releasePod1!: () => void;
+    const pod1Started = new Promise<void>((resolve) => {
+      releasePod1 = resolve;
+    });
+    let continuePod1!: () => void;
+    const pod1Gate = new Promise<void>((resolve) => {
+      continuePod1 = resolve;
+    });
+
+    const { clock, processed, job: pod1, makeJob } = await setup({
+      settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 15_000 },
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        if (fileId === 1) {
+          releasePod1();
+          await pod1Gate;
+        }
+        return { status: 'done' };
+      },
+    });
+
+    const jobId = await pod1.create([1, 2]);
+    await pod1Started;
+
+    // pod2 starts while pod1 holds the lock: pod2 cannot acquire yet and schedules a retry.
+    const pod2 = makeJob({
+      settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 15_000 },
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        return { status: 'done' };
+      },
+    });
+    await pod2.start();
+    await clock.flushMicrotasks();
+
+    // pod1 gracefully stops (releasing lock, leaving item 2 pending).
+    const stopping = pod1.stop({ releaseLock: true });
+    continuePod1();
+    await stopping;
+
+    // Before lockRetryMs elapses, item 2 is still pending.
+    await clock.advance(14_999);
+    expect((await pod2.view(jobId))?.counts.pending).toBe(1);
+
+    // At lockRetryMs (15s), pod2 retries, acquires the lock, and finishes item 2.
+    await clock.advance(1);
+    const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2]);
+  });
+});

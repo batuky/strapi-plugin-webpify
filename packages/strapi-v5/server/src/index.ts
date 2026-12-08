@@ -1,5 +1,6 @@
-import { createBulkService, type BulkService } from './bulk';
-import { listCandidates, parseFilter, parsePage } from './candidates';
+import type { BulkConversionJob } from '@strapi-plugin-webpify/core';
+import { createBulkJob } from './bulk';
+import { allCandidateIds, listCandidates, parseFilter, parsePage } from './candidates';
 import { contentTypes, ensurePairUniqueIndex } from './content-types';
 import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair } from './pairs';
 import {
@@ -33,10 +34,10 @@ export default {
   async bootstrap({ strapi }: { strapi: any }) {
     await ensurePairUniqueIndex(strapi);
     installUploadHook(strapi);
-    void strapi.plugin('webpify').service('bulk').recover();
+    void strapi.plugin('webpify').service('bulk').start();
   },
   async destroy({ strapi }: { strapi: any }) {
-    await strapi.plugin('webpify').service('bulk').shutdown();
+    await strapi.plugin('webpify').service('bulk').stop();
   },
   config: {
     default: { ...DEFAULT_SETTINGS },
@@ -50,11 +51,11 @@ export default {
     usage: ({ strapi }: { strapi: any }) => ({
       count: (fileId: number) => countUsages(strapi, fileId),
     }),
-    bulk: ({ strapi }: { strapi: any }): BulkService => createBulkService(strapi),
+    bulk: ({ strapi }: { strapi: any }): BulkConversionJob => createBulkJob(strapi),
   },
   controllers: {
     bulk: ({ strapi }: { strapi: any }) => {
-      const bulk = (): BulkService => strapi.plugin('webpify').service('bulk');
+      const bulk = (): BulkConversionJob => strapi.plugin('webpify').service('bulk');
       return {
         async candidates(ctx: any) {
           ctx.body = await listCandidates(strapi, parseFilter(ctx.query), parsePage(ctx.query));
@@ -64,10 +65,12 @@ export default {
           const fileIds = body.fileIds;
           const validIds = Array.isArray(fileIds) && fileIds.every((n: unknown) => Number.isInteger(n));
           if (body.all !== true && !validIds) return ctx.badRequest('Provide fileIds (integers) or all: true');
-          const id = await bulk().start({
+          const filter = parseFilter(body.filter ?? {});
+          const ids = body.all === true ? await allCandidateIds(strapi, filter) : (fileIds as number[]);
+          const id = await bulk().create(ids, {
             all: body.all === true,
             fileIds: validIds ? fileIds : undefined,
-            filter: parseFilter(body.filter ?? {}),
+            filter,
           });
           ctx.status = 202;
           ctx.body = { data: await bulk().view(id) };
@@ -81,17 +84,17 @@ export default {
           ctx.body = { data: job };
         },
         async pauseJob(ctx: any) {
-          const job = await bulk().pause(Number(ctx.params.id));
+          const job = await bulk().control(Number(ctx.params.id), 'pause');
           if (!job) return ctx.notFound('Job not found');
           ctx.body = { data: job };
         },
         async resumeJob(ctx: any) {
-          const job = await bulk().resume(Number(ctx.params.id));
+          const job = await bulk().control(Number(ctx.params.id), 'resume');
           if (!job) return ctx.notFound('Job not found');
           ctx.body = { data: job };
         },
         async cancelJob(ctx: any) {
-          const job = await bulk().cancel(Number(ctx.params.id));
+          const job = await bulk().control(Number(ctx.params.id), 'cancel');
           if (!job) return ctx.notFound('Job not found');
           ctx.body = { data: job };
         },

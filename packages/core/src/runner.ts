@@ -106,7 +106,7 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
     while (!cancelled) {
       if (userPaused) {
         if (status !== 'paused') await setState('paused', 'user');
-        await waitForSignal();
+        if (userPaused && !cancelled) await waitForSignal();
         continue;
       }
       if (ratio() >= heapPauseRatio) {
