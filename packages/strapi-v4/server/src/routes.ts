@@ -7,7 +7,11 @@ export const adminRoutes = {
     { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
     { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },
     { method: 'GET', path: '/candidates', handler: 'candidates.list', config: requires('read') },
+    { method: 'GET', path: '/jobs', handler: 'jobs.find', config: requires('read') },
     { method: 'POST', path: '/jobs', handler: 'jobs.create', config: requires('convert') },
     { method: 'GET', path: '/jobs/:id', handler: 'jobs.findOne', config: requires('read') },
+    { method: 'POST', path: '/jobs/:id/pause', handler: 'jobs.pause', config: requires('convert') },
+    { method: 'POST', path: '/jobs/:id/resume', handler: 'jobs.resume', config: requires('convert') },
+    { method: 'POST', path: '/jobs/:id/cancel', handler: 'jobs.cancel', config: requires('convert') },
   ],
 };

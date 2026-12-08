@@ -6,8 +6,24 @@ export interface WebpifySettings {
   keepIfLarger: boolean;
   maxSyncMB: number;
   maxSyncMegapixels: number;
+  /** Number of files processed concurrently in a bulk job (default 1). */
+  concurrency: number;
   /** Pause between files of a bulk job (ms); keeps the server responsive. */
-  jobDelayMs: number;
+  delayBetweenFilesMs: number;
+  /** Legacy alias for delayBetweenFilesMs (optional). */
+  jobDelayMs?: number;
+  /** Heap usage ratio (used / limit) at which a bulk job pauses. */
+  heapPauseRatio: number;
+  /** Heap usage ratio below which a heap-paused bulk job resumes. */
+  heapResumeRatio: number;
+  /** Interval between memory checks while heap-paused (ms). */
+  heapPollMs: number;
+  /** Lock TTL before another pod may take over an abandoned job (ms). */
+  lockTtlMs: number;
+  /** Interval at which the owning pod renews its DB lock heartbeat (ms). */
+  lockHeartbeatMs: number;
+  /** Interval at which pods poll for queued/abandoned jobs (ms). */
+  jobPollMs: number;
 }
 
 export const DEFAULT_SETTINGS: WebpifySettings = {
@@ -17,7 +33,14 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   keepIfLarger: false,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
-  jobDelayMs: 200,
+  concurrency: 1,
+  delayBetweenFilesMs: 200,
+  heapPauseRatio: 0.7,
+  heapResumeRatio: 0.5,
+  heapPollMs: 1000,
+  lockTtlMs: 60_000,
+  lockHeartbeatMs: 15_000,
+  jobPollMs: 5_000,
 };
 
 /** Fields an admin may override from the settings page (stored in the plugin store). */
@@ -58,11 +81,34 @@ export function validateSettings(input: Record<string, unknown>): string[] {
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
     errors.push('excludedFolders must be an array of folder ids or names');
   }
-  for (const k of ['maxSyncMB', 'maxSyncMegapixels']) {
+  for (const k of ['maxSyncMB', 'maxSyncMegapixels', 'heapPollMs', 'lockTtlMs', 'lockHeartbeatMs', 'jobPollMs']) {
     const v = input[k];
     if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v > 0)) {
       errors.push(`${k} must be a positive number`);
     }
+  }
+  const c = input.concurrency;
+  if (c !== undefined && !(typeof c === 'number' && Number.isInteger(c) && c >= 1)) {
+    errors.push('concurrency must be a positive integer');
+  }
+  for (const k of ['delayBetweenFilesMs', 'jobDelayMs']) {
+    const v = input[k];
+    if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
+      errors.push(`${k} must be a non-negative number`);
+    }
+  }
+  for (const k of ['heapPauseRatio', 'heapResumeRatio']) {
+    const v = input[k];
+    if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1)) {
+      errors.push(`${k} must be a number between 0 and 1`);
+    }
+  }
+  if (
+    typeof input.heapPauseRatio === 'number' &&
+    typeof input.heapResumeRatio === 'number' &&
+    input.heapResumeRatio >= input.heapPauseRatio
+  ) {
+    errors.push('heapResumeRatio must be less than heapPauseRatio');
   }
   return errors;
 }

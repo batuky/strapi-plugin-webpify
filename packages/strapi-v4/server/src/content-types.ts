@@ -35,6 +35,7 @@ export const contentTypes = {
   job: collection('job', 'jobs', {
     status: { type: 'string', required: true, default: 'queued' },
     pauseReason: { type: 'string' },
+    owner: { type: 'string' },
     options: { type: 'json' },
   }),
   'job-item': collection('job-item', 'job-items', {
@@ -43,10 +44,17 @@ export const contentTypes = {
     status: { type: 'string', required: true, default: 'pending' },
     reason: { type: 'text' },
   }),
+  lock: collection('lock', 'locks', {
+    name: { type: 'string', required: true, unique: true },
+    owner: { type: 'string', required: true },
+    jobId: { type: 'integer' },
+    expiresAt: { type: 'biginteger', required: true },
+  }),
 };
 
 export const PAIR_UID = 'plugin::webpify.pair';
 export const JOB_UID = 'plugin::webpify.job';
 export const JOB_ITEM_UID = 'plugin::webpify.job-item';
+export const LOCK_UID = 'plugin::webpify.lock';
 export const FILE_UID = 'plugin::upload.file';
 export const FOLDER_UID = 'plugin::upload.folder';
