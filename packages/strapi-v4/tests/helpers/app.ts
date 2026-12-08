@@ -53,7 +53,7 @@ export interface TestApp {
   databaseFile: string;
   /** The booted Strapi instance. */
   strapi: any;
-  /** supertest agent bound to the app's HTTP server (no listen needed). */
+  /** supertest agent bound to the app's listening HTTP server. */
   agent: supertest.Agent;
   /** JWT of the super admin created at boot. */
   adminToken: string;
@@ -115,6 +115,15 @@ export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
   }
 
   await strapi.server.mount();
+  await new Promise<void>((resolve, reject) => {
+    const server = strapi.server.httpServer;
+    const onError = (err: Error) => reject(err);
+    server.once('error', onError);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', onError);
+      resolve();
+    });
+  });
   const agent = supertest(strapi.server.httpServer);
 
   const registered = await agent
@@ -226,6 +235,9 @@ export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
       try {
         await strapi.destroy();
       } finally {
+        if (strapi.server.httpServer.listening) {
+          await new Promise<void>((resolve) => strapi.server.httpServer.close(() => resolve()));
+        }
         for (const [event, listeners] of saved) {
           for (const l of listeners) process.on(event as any, l as any);
         }

@@ -144,6 +144,15 @@ export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
   const { createStrapi } = require('@strapi/strapi');
   const strapi = await createStrapi({ appDir, distDir: appDir }).load();
   await strapi.server.mount();
+  await new Promise<void>((resolve, reject) => {
+    const httpServer = strapi.server.httpServer;
+    const onError = (err: Error) => reject(err);
+    httpServer.once('error', onError);
+    httpServer.listen(0, '127.0.0.1', () => {
+      httpServer.off('error', onError);
+      resolve();
+    });
+  });
 
   const logs: string[] = [];
   for (const level of ['info', 'warn', 'error', 'debug'] as const) {
@@ -255,6 +264,9 @@ export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
       try {
         await strapi.destroy();
       } finally {
+        if (strapi.server.httpServer.listening) {
+          await new Promise<void>((resolve) => strapi.server.httpServer.close(() => resolve()));
+        }
         for (const [e, ls] of saved) for (const l of ls) process.on(e as never, l as never);
         process.chdir(previousCwd);
         if (!opts.keepRoot) {

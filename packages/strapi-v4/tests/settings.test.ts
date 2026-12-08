@@ -106,6 +106,15 @@ describe('settings API', () => {
     });
     expect(cfg).not.toHaveProperty('jobPollMs');
   });
+
+  it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
+    expect(t.strapi.server.httpServer.listening).toBe(true);
+    const responses = await Promise.all([
+      ...Array.from({ length: 10 }, () => get()),
+      ...Array.from({ length: 10 }, (_, i) => new Promise((r) => setTimeout(r, i * 2)).then(() => get())),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual(Array(20).fill(200));
+  });
 });
 
 describe('config validation', () => {
