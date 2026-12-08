@@ -97,9 +97,22 @@ export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
   // Strapi refuses to boot without a public folder (git does not track empty dirs).
   fs.mkdirSync(path.join(APP_DIR, 'public', 'uploads'), { recursive: true });
 
+  const signalEvents = ['SIGTERM', 'SIGINT'] as const;
+  const preBootSignals = new Map<string, Set<Function>>(
+    signalEvents.map((e) => [e, new Set(process.listeners(e))]),
+  );
+
   const strapiModule = require_('@strapi/strapi');
   const createStrapi = strapiModule.createStrapi ?? strapiModule;
   const strapi = await createStrapi({ appDir: APP_DIR, distDir: APP_DIR }).load();
+
+  const strapiSignalListeners = new Set<Function>();
+  for (const e of signalEvents) {
+    const before = preBootSignals.get(e)!;
+    for (const l of process.listeners(e)) {
+      if (!before.has(l)) strapiSignalListeners.add(l);
+    }
+  }
 
   const logs: string[] = [];
   for (const level of ['info', 'warn', 'debug'] as const) {
@@ -210,8 +223,15 @@ export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
     },
     async destroy(destroyOpts?: { keepDb?: boolean }) {
       // strapi.destroy() calls process.removeAllListeners(), which kills
-      // vitest's worker channel; restore the listeners afterwards.
-      const saved = process.eventNames().map((e) => [e, [...process.listeners(e as any)]] as const);
+      // vitest's worker channel; restore non-Strapi listeners afterwards so
+      // Strapi's SIGTERM/SIGINT terminateStrapi handlers do not fire on an
+      // already-destroyed instance when vitest shuts down the worker on Linux.
+      const saved = process.eventNames().map((e) => [
+        e,
+        process
+          .listeners(e as any)
+          .filter((l) => !strapiSignalListeners.has(l) && l.name !== 'terminateStrapi'),
+      ] as const);
       try {
         await strapi.destroy();
       } finally {
