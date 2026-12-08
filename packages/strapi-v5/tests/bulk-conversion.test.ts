@@ -239,4 +239,41 @@ describe('bulk conversion job', () => {
       await app.admin.delete('/webpify/settings');
     }
   });
+
+  it('skips as paired and cleans up the duplicate WebP copy when a competing Pair wins the unique-index race', async () => {
+    const raced = await upload('race-dup.png', await makePng(256, 256), 'image/png');
+    const filesBefore = (await app.files()).length;
+
+    const uploadService = app.strapi.plugin('upload').service('upload');
+    const origUpload = uploadService.upload.bind(uploadService);
+    let injected = false;
+    uploadService.upload = async (args: any) => {
+      const created = await origUpload(args);
+      if (!injected && args?.data?.fileInfo?.name === 'race-dup.webp') {
+        injected = true;
+        // Simulate another pod inserting the Pair after migrateFile's initial check and before its Pair insert.
+        await app.strapi.db.query('plugin::webpify.pair').create({
+          data: { originalId: raced.id, webpId: 999999, migratedUsageCount: 0 },
+        });
+      }
+      return created;
+    };
+
+    try {
+      const job = await runJob({ fileIds: [raced.id] });
+      expect(injected).toBe(true);
+      expect(job.counts).toMatchObject({ total: 1, done: 0, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items).toEqual([
+        expect.objectContaining({ fileId: raced.id, status: 'skipped', reason: 'paired' }),
+      ]);
+
+      const pairs = await app.strapi.db.query('plugin::webpify.pair').findMany({ where: { originalId: raced.id } });
+      expect(pairs).toHaveLength(1);
+      expect(pairs[0].webpId).toBe(999999);
+      // The duplicate WebP copy created by this pod was removed on rollback.
+      expect((await app.files()).length).toBe(filesBefore);
+    } finally {
+      uploadService.upload = origUpload;
+    }
+  });
 });

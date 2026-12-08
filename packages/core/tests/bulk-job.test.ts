@@ -1235,5 +1235,134 @@ describe('Bulk conversion job module', () => {
         releasePod1();
       }
     });
+
+    it('control() updates conditionally so stale resume/pause/cancel never overwrites cancelled or completed', async () => {
+      // Helper wrapping knex so a single jobs-table .first() read pauses right after reading
+      // the row, letting another pod change the job status before the caller's UPDATE runs.
+      const wrapKnexToPauseAfterJobRead = (
+        base: Knex,
+        onRead: () => Promise<void>,
+      ): { knex: Knex; fired: () => boolean } => {
+        let armed = true;
+        let didFire = false;
+        const wrapped = new Proxy(base, {
+          apply(target, thisArg, argArray) {
+            const qb = Reflect.apply(target, thisArg, argArray);
+            if (!armed || argArray[0] !== 'webpify_jobs') return qb;
+            const qbProxy: unknown = new Proxy(qb, {
+              get(t, prop) {
+                if (prop === 'first' && armed) {
+                  return async (...args: unknown[]) => {
+                    armed = false;
+                    didFire = true;
+                    const row = await (t.first as (...a: unknown[]) => Promise<unknown>)(...args);
+                    await onRead();
+                    return row;
+                  };
+                }
+                const val = Reflect.get(t, prop, t);
+                if (typeof val !== 'function') return val;
+                return (...args: unknown[]) => {
+                  const res = val.apply(t, args);
+                  return res === t ? qbProxy : res;
+                };
+              },
+            });
+            return qbProxy;
+          },
+        });
+        return { knex: wrapped, fired: () => didFire };
+      };
+
+      // (a) Stale resume must not overwrite cancelled or restart a cancelled job.
+      {
+        const { db, clock, processed, job: pod1, makeJob } = await setup({ ownerId: 'pod-1' });
+        await pod1.stop();
+        const jobId = await pod1.create([1, 2]);
+        await pod1.control(jobId, 'pause');
+        expect((await pod1.view(jobId))?.status).toBe('paused');
+
+        const probe = wrapKnexToPauseAfterJobRead(db, async () => {
+          await pod1.control(jobId, 'cancel');
+        });
+        const pod2 = makeJob({ ownerId: 'pod-2', knex: probe.knex });
+
+        const viewAfterResume = await pod2.control(jobId, 'resume');
+        await clock.advance(100);
+        expect(probe.fired()).toBe(true);
+        expect(viewAfterResume?.status).toBe('cancelled');
+        expect((await pod1.view(jobId))?.status).toBe('cancelled');
+        expect(processed).toEqual([]);
+      }
+
+      // (b) Stale pause must not overwrite completed.
+      {
+        let started!: () => void;
+        const inFlight = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        let finish!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+
+        const { db, clock, job: pod1, makeJob } = await setup({
+          ownerId: 'pod-1',
+          processItem: async () => {
+            started();
+            await gate;
+            return { status: 'done' };
+          },
+        });
+
+        const jobId = await pod1.create([1]);
+        await inFlight;
+
+        const probe = wrapKnexToPauseAfterJobRead(db, async () => {
+          finish();
+          await waitForView(pod1, jobId, clock, (v) => v.status === 'completed');
+        });
+        const pod2 = makeJob({ ownerId: 'pod-2', knex: probe.knex });
+
+        const viewAfterPause = await pod2.control(jobId, 'pause');
+        expect(probe.fired()).toBe(true);
+        expect(viewAfterPause?.status).toBe('completed');
+        expect(viewAfterPause?.pauseReason).toBeUndefined();
+      }
+
+      // (c) Stale cancel must not overwrite completed.
+      {
+        let started!: () => void;
+        const inFlight = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        let finish!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+
+        const { db, clock, job: pod1, makeJob } = await setup({
+          ownerId: 'pod-1',
+          processItem: async () => {
+            started();
+            await gate;
+            return { status: 'done' };
+          },
+        });
+
+        const jobId = await pod1.create([1]);
+        await inFlight;
+
+        const probe = wrapKnexToPauseAfterJobRead(db, async () => {
+          finish();
+          await waitForView(pod1, jobId, clock, (v) => v.status === 'completed');
+        });
+        const pod2 = makeJob({ ownerId: 'pod-2', knex: probe.knex });
+
+        const viewAfterCancel = await pod2.control(jobId, 'cancel');
+        expect(probe.fired()).toBe(true);
+        expect(viewAfterCancel?.status).toBe('completed');
+      }
+    });
   });
 });

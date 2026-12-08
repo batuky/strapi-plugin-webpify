@@ -636,27 +636,45 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
       if (status === 'completed' || status === 'cancelled') return view(jobId);
 
       if (action === 'pause') {
-        if (active?.jobId === jobId) {
+        const updated = await knex(tables.jobs.table)
+          .where({ [tables.jobs.id]: jobId })
+          .whereIn(tables.jobs.status, ['queued', 'running', 'paused'])
+          .update({
+            [tables.jobs.status]: 'paused',
+            [tables.jobs.pauseReason]: 'user',
+          });
+        if (updated > 0 && active?.jobId === jobId) {
           active.runner.pause();
-          await store.saveJob(String(jobId), { status: 'paused', pauseReason: 'user' });
-        } else if (status === 'queued' || status === 'running' || status === 'paused') {
-          await store.saveJob(String(jobId), { status: 'paused', pauseReason: 'user' });
         }
       } else if (action === 'resume') {
         if (active?.jobId === jobId) {
-          active.runner.resume();
-          if (status === 'paused') await store.saveJob(String(jobId), { status: 'running' });
-        } else if (status === 'paused') {
-          await store.saveJob(String(jobId), { status: 'queued' });
-          triggerDrain();
+          const updated = await knex(tables.jobs.table)
+            .where({ [tables.jobs.id]: jobId, [tables.jobs.status]: 'paused' })
+            .update({
+              [tables.jobs.status]: 'running',
+              [tables.jobs.pauseReason]: null,
+            });
+          if (updated > 0) active.runner.resume();
+        } else {
+          const updated = await knex(tables.jobs.table)
+            .where({ [tables.jobs.id]: jobId, [tables.jobs.status]: 'paused' })
+            .update({
+              [tables.jobs.status]: 'queued',
+              [tables.jobs.pauseReason]: null,
+            });
+          if (updated > 0) triggerDrain();
         }
       } else if (action === 'cancel') {
-        if (active?.jobId === jobId) {
+        const updated = await knex(tables.jobs.table)
+          .where({ [tables.jobs.id]: jobId })
+          .whereNotIn(tables.jobs.status, ['completed', 'cancelled'])
+          .update({
+            [tables.jobs.status]: 'cancelled',
+            [tables.jobs.pauseReason]: null,
+          });
+        if (updated > 0 && active?.jobId === jobId) {
           active.runner.cancel();
           active.abortSleep();
-          await store.saveJob(String(jobId), { status: 'cancelled' });
-        } else {
-          await store.saveJob(String(jobId), { status: 'cancelled' });
         }
       }
 

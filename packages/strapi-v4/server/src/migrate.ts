@@ -111,6 +111,9 @@ export async function migrateFile(
     });
   } catch (err) {
     await uploadService.remove(copy).catch((e: unknown) => strapi.log.error(`[webpify] cleanup failed: ${e}`));
+    if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
+      return { status: 'skipped', reason: 'paired' };
+    }
     throw err;
   }
 
