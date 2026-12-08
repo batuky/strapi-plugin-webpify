@@ -104,6 +104,10 @@ class FakeClock implements JobClock {
     this.clearTimeout(handle);
   }
 
+  pendingTimers(): number {
+    return this.timers.filter((t) => !t.cancelled).length;
+  }
+
   async flushMicrotasks(turns = 12): Promise<void> {
     for (let i = 0; i < turns; i++) {
       await Promise.resolve();
@@ -424,55 +428,186 @@ describe('Bulk conversion job module', () => {
     expect(processed).toEqual([1, 2, 3]);
   });
 
-  it('restart recovery resumes queued and heap-paused jobs, and leaves user-paused jobs paused', async () => {
-    // 1. User-paused job created on pod1, stopped, then pod2 starts -> must stay paused.
+  it('records run-time skip reasons (paired, not-candidate, missing) and completes', async () => {
+    const { clock, job } = await setup({
+      processItem: async (fileId) => {
+        if (fileId === 1) return { status: 'skipped', reason: 'paired' };
+        if (fileId === 2) return { status: 'skipped', reason: 'not-candidate' };
+        return { status: 'skipped', reason: 'missing' };
+      },
+    });
+
+    const jobId = await job.create([1, 2, 3]);
+    const completed = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+
+    expect(completed.counts).toEqual({ total: 3, pending: 0, done: 0, skipped: 3, failed: 0 });
+    expect(completed.items).toEqual([
+      { fileId: 1, status: 'skipped', reason: 'paired' },
+      { fileId: 2, status: 'skipped', reason: 'not-candidate' },
+      { fileId: 3, status: 'skipped', reason: 'missing' },
+    ]);
+  });
+
+  it('uses event-driven scheduling with no idle polling and clears timers after completion', async () => {
+    const { clock, processed, job } = await setup({
+      settings: { delayBetweenFilesMs: 0, lockRetryMs: 15_000, lockHeartbeatMs: 10_000 },
+    });
+
+    await job.start();
+    await clock.flushMicrotasks();
+    expect(clock.pendingTimers()).toBe(0);
+
+    await clock.advance(10 * DEFAULT_JOB_SETTINGS.lockRetryMs);
+    expect(clock.pendingTimers()).toBe(0);
+    expect(processed).toEqual([]);
+
+    const jobId = await job.create([1, 2]);
+    await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+    await clock.flushMicrotasks();
+    expect(clock.pendingTimers()).toBe(0);
+  });
+
+  it('cancelling a user-paused active job ends cancelled and stop() resolves without hanging', async () => {
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let continueFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      continueFirst = resolve;
+    });
+
+    const { clock, processed, job } = await setup({
+      processItem: async (fileId) => {
+        processed.push(fileId);
+        if (fileId === 1) {
+          releaseFirst();
+          await firstGate;
+        }
+        return { status: 'done' };
+      },
+    });
+
+    const jobId = await job.create([1, 2, 3]);
+    await firstStarted;
+    await job.control(jobId, 'pause');
+    continueFirst();
+    await clock.advance(20);
+    expect((await job.view(jobId))?.status).toBe('paused');
+
+    const cancelled = await job.control(jobId, 'cancel');
+    expect(cancelled?.status).toBe('cancelled');
+    await clock.advance(20);
+
+    const finalView = (await job.view(jobId))!;
+    expect(finalView.status).toBe('cancelled');
+    expect(finalView.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1]);
+
+    await job.stop();
+  });
+
+  it('does not start a runner if stop() lands while drain() is resolving settings', async () => {
+    let resolveSettingsGate!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      resolveSettingsGate = resolve;
+    });
+    let settingsCalled!: () => void;
+    const settingsStarted = new Promise<void>((resolve) => {
+      settingsCalled = resolve;
+    });
+
+    const { clock, processed, job: pod1, makeJob } = await setup();
+    await pod1.stop();
+    const jobId = await pod1.create([1, 2]);
+    expect((await pod1.view(jobId))?.status).toBe('queued');
+
+    const pod2 = makeJob({
+      settings: async () => {
+        settingsCalled();
+        await settingsGate;
+        return { delayBetweenFilesMs: 0 };
+      },
+    });
+
+    const starting = pod2.start();
+    await settingsStarted;
+    const stopping = pod2.stop();
+    resolveSettingsGate();
+    await Promise.all([starting, stopping]);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(processed).toEqual([]);
+    expect((await pod2.view(jobId))?.status).toBe('queued');
+  });
+
+  it('restart recovery resumes a queued job on its own', async () => {
+    const { clock, processed, job: pod1, makeJob } = await setup();
+    await pod1.stop();
+
+    const jobId = await pod1.create([1, 2]);
+    const beforeRestart = (await pod1.view(jobId))!;
+    expect(beforeRestart.status).toBe('queued');
+    expect(beforeRestart.counts).toEqual({ total: 2, pending: 2, done: 0, skipped: 0, failed: 0 });
+
+    const pod2 = makeJob();
+    await pod2.start();
+    const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2]);
+  });
+
+  it('restart recovery resumes a heap-paused job when heap drops', async () => {
     let heap = { used: 80, limit: 100 };
     const { clock, processed, job: pod1, makeJob } = await setup({
       memoryProbe: { read: () => heap },
       settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
     });
 
-    // Job A enters heap-paused on pod1.
-    const heapJobId = await pod1.create([1, 2]);
-    await waitForView(pod1, heapJobId, clock, (v) => v.status === 'paused' && v.pauseReason === 'heap');
-
-    // Job B is queued behind Job A; Job C is queued then user-paused.
-    const queuedJobId = await pod1.create([3]);
-    const userPausedJobId = await pod1.create([4]);
-    await pod1.control(userPausedJobId, 'pause');
-
-    expect((await pod1.view(queuedJobId))?.status).toBe('queued');
-    expect((await pod1.view(userPausedJobId))?.status).toBe('paused');
-    expect((await pod1.view(userPausedJobId))?.pauseReason).toBe('user');
-
+    const jobId = await pod1.create([1, 2]);
+    await waitForView(pod1, jobId, clock, (v) => v.status === 'paused' && v.pauseReason === 'heap');
     await pod1.stop();
 
-    // Restart with low heap on pod2.
+    const beforeRestart = (await pod1.view(jobId))!;
+    expect(beforeRestart.status).toBe('paused');
+    expect(beforeRestart.pauseReason).toBe('heap');
+    expect(processed).toEqual([]);
+
     heap = { used: 20, limit: 100 };
     const pod2 = makeJob({
       memoryProbe: { read: () => heap },
       settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
     });
     await pod2.start();
+    const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2]);
+  });
 
-    // Heap-paused and queued jobs both resume and complete.
-    const heapDone = await waitForView(pod2, heapJobId, clock, (v) => v.status === 'completed');
-    const queuedDone = await waitForView(pod2, queuedJobId, clock, (v) => v.status === 'completed');
-    expect(heapDone.counts.done).toBe(2);
-    expect(queuedDone.counts.done).toBe(1);
+  it('restart recovery leaves a user-paused job paused until explicitly resumed', async () => {
+    const { clock, processed, job: pod1, makeJob } = await setup();
+    await pod1.stop();
 
-    // User-paused job stays paused.
+    const jobId = await pod1.create([1, 2]);
+    await pod1.control(jobId, 'pause');
+
+    const beforeRestart = (await pod1.view(jobId))!;
+    expect(beforeRestart.status).toBe('paused');
+    expect(beforeRestart.pauseReason).toBe('user');
+
+    const pod2 = makeJob();
+    await pod2.start();
     await clock.advance(500);
-    const stillUserPaused = (await pod2.view(userPausedJobId))!;
-    expect(stillUserPaused.status).toBe('paused');
-    expect(stillUserPaused.pauseReason).toBe('user');
-    expect(processed).toEqual([1, 2, 3]);
 
-    // Explicitly resuming it completes it.
-    await pod2.control(userPausedJobId, 'resume');
-    const userResumedDone = await waitForView(pod2, userPausedJobId, clock, (v) => v.status === 'completed');
-    expect(userResumedDone.counts.done).toBe(1);
-    expect(processed).toEqual([1, 2, 3, 4]);
+    const stillPaused = (await pod2.view(jobId))!;
+    expect(stillPaused.status).toBe('paused');
+    expect(stillPaused.pauseReason).toBe('user');
+    expect(processed).toEqual([]);
+
+    await pod2.control(jobId, 'resume');
+    const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+    expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+    expect(processed).toEqual([1, 2]);
   });
 
   it('retries acquiring the lock every lockRetryMs when another pod holds it', async () => {

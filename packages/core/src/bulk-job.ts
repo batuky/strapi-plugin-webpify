@@ -341,11 +341,15 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
     }
   };
 
+  const triggerDrain = () => {
+    void drain().catch((err) => onError?.(0, err));
+  };
+
   const scheduleRetry = (delayMs: number) => {
     if (stopped || retryHandle !== null) return;
     retryHandle = clock.setTimeout(() => {
       retryHandle = null;
-      void drain();
+      triggerDrain();
     }, delayMs);
   };
 
@@ -397,6 +401,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
       const jobRow = next[0] as Record<string, unknown>;
       const jobId = Number(jobRow[tables.jobs.id]);
       const settings = await resolveSettings();
+      if (stopped) return;
       const lock = createDbLock(knex, tables.locks, clock, {
         name: lockName,
         ownerId,
@@ -475,7 +480,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
           if (runOutcome === 'queued') {
             scheduleRetry(settings.lockRetryMs);
           } else {
-            void drain();
+            triggerDrain();
           }
         });
 
@@ -552,25 +557,30 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
         if (await isCandidate(id)) eligible.push(id);
       }
 
-      const inserted = await knex(tables.jobs.table)
-        .insert({
-          [tables.jobs.status]: 'queued',
-          [tables.jobs.params]: params !== undefined ? JSON.stringify(params) : null,
-        })
-        .returning(tables.jobs.id);
+      const jobId = await knex.transaction(async (trx) => {
+        const inserted = await trx(tables.jobs.table)
+          .insert({
+            [tables.jobs.status]: 'queued',
+            [tables.jobs.params]: params !== undefined ? JSON.stringify(params) : null,
+          })
+          .returning(tables.jobs.id);
 
-      const first = inserted[0] as Record<string, unknown> | number;
-      const jobId = typeof first === 'object' && first !== null ? Number(first[tables.jobs.id]) : Number(first);
+        const first = inserted[0] as Record<string, unknown> | number;
+        const id = typeof first === 'object' && first !== null ? Number(first[tables.jobs.id]) : Number(first);
 
-      for (const fileId of eligible) {
-        await knex(tables.jobItems.table).insert({
-          [tables.jobItems.jobId]: jobId,
-          [tables.jobItems.fileId]: fileId,
-          [tables.jobItems.status]: 'pending',
-        });
-      }
+        if (eligible.length) {
+          await trx(tables.jobItems.table).insert(
+            eligible.map((fileId) => ({
+              [tables.jobItems.jobId]: id,
+              [tables.jobItems.fileId]: fileId,
+              [tables.jobItems.status]: 'pending',
+            })),
+          );
+        }
+        return id;
+      });
 
-      void drain();
+      triggerDrain();
       return jobId;
     },
 
@@ -596,7 +606,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
           if (status === 'paused') await store.saveJob(String(jobId), { status: 'running' });
         } else if (status === 'paused') {
           await store.saveJob(String(jobId), { status: 'queued' });
-          void drain();
+          triggerDrain();
         }
       } else if (action === 'cancel') {
         if (active?.jobId === jobId) {

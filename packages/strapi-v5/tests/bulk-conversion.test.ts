@@ -205,4 +205,38 @@ describe('bulk conversion job', () => {
       app.strapi.config.set('plugin::webpify.maxSyncMegapixels', prevMP);
     }
   });
+
+  it('records run-time skip reasons (not-candidate and missing) when files change after job creation', async () => {
+    const skipFolderId = (await app.admin.createFolder('SkipMe')).body.data.id;
+    const png = await makePng(256, 256);
+    const first = await upload('rt-first.png', png, 'image/png');
+    const excluded = await upload('rt-excluded.png', png, 'image/png', { folder: skipFolderId });
+    const deleted = await upload('rt-deleted.png', png, 'image/png');
+
+    const prevHook = app.strapi.config.get('plugin::webpify.afterMigrate');
+    app.strapi.config.set('plugin::webpify.afterMigrate', async (payload: any) => {
+      if (payload.pair.originalId === first.id) {
+        await app.admin.put('/webpify/settings', { excludedFolders: ['SkipMe'] });
+        await app.strapi.plugin('upload').service('upload').remove(deleted);
+      }
+      if (typeof prevHook === 'function') await prevHook(payload);
+    });
+
+    try {
+      const job = await runJob({ fileIds: [first.id, excluded.id, deleted.id] });
+      expect(job.counts).toMatchObject({ total: 3, done: 1, skipped: 2, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === first.id)).toMatchObject({ status: 'done' });
+      expect(job.items.find((i: any) => i.fileId === excluded.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'not-candidate',
+      });
+      expect(job.items.find((i: any) => i.fileId === deleted.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'missing',
+      });
+    } finally {
+      app.strapi.config.set('plugin::webpify.afterMigrate', prevHook);
+      await app.admin.delete('/webpify/settings');
+    }
+  });
 });
