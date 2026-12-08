@@ -1,6 +1,12 @@
-import { PLUGIN_NAME } from '@strapi-plugin-webpify/core';
+import { DEFAULT_SETTINGS } from './settings';
+import { installUploadHook } from './upload-hook';
 
-// Skeleton: later tickets register services, routes and the upload hook here.
 export default {
-  pluginName: PLUGIN_NAME,
+  config: {
+    default: DEFAULT_SETTINGS,
+    validator() {},
+  },
+  bootstrap({ strapi }: { strapi: any }) {
+    installUploadHook(strapi);
+  },
 };

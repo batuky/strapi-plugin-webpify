@@ -1,0 +1,128 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { convertImage } from '@strapi-plugin-webpify/core';
+import { resolveSettings, type WebpifySettings } from './settings';
+
+/** Per-file choice carried from the upload request to `optimize` (ADR 0004). */
+interface Choice {
+  convert?: boolean;
+  quality?: number;
+  /** Set for Replace media: the file keeps its own format. */
+  replace?: boolean;
+}
+
+interface UploadFile {
+  name: string;
+  hash: string;
+  ext: string;
+  mime: string;
+  filepath: string;
+  folder?: number | null;
+  folderPath?: string | null;
+  tmpWorkingDirectory: string;
+  [key: string]: unknown;
+}
+
+const CONVERTIBLE_MIME = /^image\/(png|jpe?g)$/i;
+const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
+
+/**
+ * Wraps the upload plugin so every upload path (admin modal, REST, programmatic,
+ * Replace media) goes through the same conversion rule. `fileInfo.webpify` is
+ * dropped by Strapi's `formatFileInfo` before `optimize` runs, so the choice is
+ * recorded by temp file path in `upload`/`replace` wrappers and read back in
+ * the `optimize` override.
+ */
+export function installUploadHook(strapi: any): void {
+  const uploadPlugin = strapi.plugin('upload');
+  const uploadService = uploadPlugin.service('upload');
+  const imageManipulation = uploadPlugin.service('image-manipulation');
+  const choices = new Map<string, Choice>();
+
+  const wrapUpload = (original: (...a: any[]) => any) =>
+    async function (this: unknown, params: any, ...rest: any[]) {
+      const files: any[] = Array.isArray(params?.files) ? params.files : params?.files ? [params.files] : [];
+      const infos: any[] = Array.isArray(params?.data?.fileInfo) ? params.data.fileInfo : [params?.data?.fileInfo];
+      const keys: string[] = [];
+      files.forEach((file, i) => {
+        const key = filepathOf(file);
+        const choice = infos[i]?.webpify;
+        if (key && choice && typeof choice === 'object') {
+          choices.set(key, choice);
+          keys.push(key);
+        }
+      });
+      try {
+        return await original.call(this, params, ...rest);
+      } finally {
+        keys.forEach((k) => choices.delete(k));
+      }
+    };
+
+  const originalReplace = uploadService.replace;
+  uploadService.replace = async function (this: unknown, id: unknown, params: any, ...rest: any[]) {
+    const key = filepathOf(params?.file);
+    if (key) choices.set(key, { replace: true });
+    try {
+      return await originalReplace.call(this, id, params, ...rest);
+    } finally {
+      if (key) choices.delete(key);
+    }
+  };
+  uploadService.upload = wrapUpload(uploadService.upload);
+
+  const originalOptimize = imageManipulation.optimize;
+  imageManipulation.optimize = async function (this: unknown, file: UploadFile) {
+    const keepOriginal = (reason: string) => {
+      strapi.log.info(`[webpify] ${file.name} kept in its own format (reason: ${reason})`);
+      return originalOptimize.call(this, file);
+    };
+
+    if (!CONVERTIBLE_MIME.test(file.mime)) return originalOptimize.call(this, file);
+
+    const choice = choices.get(file.filepath);
+    if (choice?.replace) return keepOriginal('replace');
+
+    const settings = await resolveSettings(strapi);
+    if (choice?.convert === false) return keepOriginal('disabled-by-request');
+    if (choice?.convert !== true) {
+      if (!settings.convertOnUpload) return keepOriginal('convertOnUpload-off');
+      if (await isInExcludedFolder(strapi, file, settings)) return keepOriginal('excluded-folder');
+    }
+
+    const input = await fs.promises.readFile(file.filepath);
+    const result = await convertImage(input, {
+      mime: file.mime,
+      quality: choice?.quality ?? settings.quality,
+      keepIfLarger: settings.keepIfLarger,
+      maxSyncMB: settings.maxSyncMB,
+      maxSyncMegapixels: settings.maxSyncMegapixels,
+    });
+    if (result.status === 'skipped') return keepOriginal(result.reason);
+
+    const out = path.join(file.tmpWorkingDirectory, `webpify-${file.hash}.webp`);
+    await fs.promises.writeFile(out, result.buffer);
+    return {
+      ...file,
+      filepath: out,
+      getStream: () => fs.createReadStream(out),
+      ext: '.webp',
+      mime: 'image/webp',
+      name: file.name.replace(/\.(png|jpe?g)$/i, '') + (/\.(png|jpe?g)$/i.test(file.name) ? '.webp' : ''),
+      width: result.width,
+      height: result.height,
+      sizeInBytes: result.bytes,
+      size: Math.round((result.bytes / 1000) * 100) / 100,
+    };
+  };
+}
+
+async function isInExcludedFolder(strapi: any, file: UploadFile, settings: WebpifySettings): Promise<boolean> {
+  if (!settings.excludedFolders.length || !file.folderPath || file.folderPath === '/') return false;
+  const pathIds = file.folderPath.split('/').filter(Boolean).map(Number);
+  const folders: Array<{ id: number; name: string }> = await strapi.db
+    .query('plugin::upload.folder')
+    .findMany({ where: { pathId: { $in: pathIds } } });
+  const excluded = settings.excludedFolders.map(String);
+  return folders.some((f) => excluded.includes(String(f.id)) || excluded.includes(f.name));
+}

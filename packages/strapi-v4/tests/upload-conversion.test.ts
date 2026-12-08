@@ -1,0 +1,107 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bootApp, type TestApp } from './helpers/app';
+import { makeGif, makeJpeg, makePng, makeSvg, makeTinyPng, sniffFormat } from './helpers/images';
+
+let t: TestApp;
+beforeAll(async () => {
+  t = await bootApp();
+});
+afterAll(() => t.destroy());
+
+describe('upload-time conversion (defaults: convertOnUpload on)', () => {
+  it('turns a PNG upload into a WebP file record and WebP formats, keeping name/alt/caption/folder', async () => {
+    const folder = await t.createFolder('Blog');
+    const res = await t.upload(
+      await makePng(),
+      {
+        filename: 'hero.png',
+        contentType: 'image/png',
+        fileInfo: { alternativeText: 'A hero', caption: 'Caption', folder: folder.id },
+      },
+    );
+    expect(res.status).toBe(200);
+    const file = await t.findFile(res.body[0].id);
+
+    expect(file.ext).toBe('.webp');
+    expect(file.mime).toBe('image/webp');
+    expect(file.name).toBe('hero.webp');
+    expect(file.url).toMatch(/\.webp$/);
+    expect(file.alternativeText).toBe('A hero');
+    expect(file.caption).toBe('Caption');
+    expect(file.folderPath).toBe(folder.path);
+    expect(await sniffFormat(t.readStored(file.url))).toBe('webp');
+
+    expect(Object.keys(file.formats ?? {}).sort()).toEqual(['large', 'medium', 'small', 'thumbnail']);
+    for (const format of Object.values(file.formats!)) {
+      expect(format.ext).toBe('.webp');
+      expect(format.mime).toBe('image/webp');
+      expect(await sniffFormat(t.readStored(format.url))).toBe('webp');
+    }
+  });
+
+  it('turns a JPEG upload into WebP', async () => {
+    const res = await t.upload(await makeJpeg(), { filename: 'photo.jpg', contentType: 'image/jpeg' });
+    const file = await t.findFile(res.body[0].id);
+    expect(file.name).toBe('photo.webp');
+    expect(file.mime).toBe('image/webp');
+  });
+
+  it('keeps the file in its own format when fileInfo.webpify.convert is false', async () => {
+    const res = await t.upload(await makePng(), {
+      filename: 'logo.png',
+      contentType: 'image/png',
+      fileInfo: { webpify: { convert: false } },
+    });
+    const file = await t.findFile(res.body[0].id);
+    expect(file.ext).toBe('.png');
+    expect(file.mime).toBe('image/png');
+    expect(file.name).toBe('logo.png');
+    expect(await sniffFormat(t.readStored(file.url))).toBe('png');
+    expect(t.logs.join('\n')).toContain('disabled-by-request');
+  });
+
+  it('uploads GIF and SVG files in their own format', async () => {
+    const gif = await t.upload(await makeGif(), { filename: 'a.gif', contentType: 'image/gif' });
+    const svg = await t.upload(makeSvg(), { filename: 'b.svg', contentType: 'image/svg+xml' });
+    expect((await t.findFile(gif.body[0].id)).ext).toBe('.gif');
+    expect((await t.findFile(svg.body[0].id)).ext).toBe('.svg');
+  });
+
+  it('keeps the original when the WebP would be larger', async () => {
+    const res = await t.upload(await makeTinyPng(), { filename: 'dot.png', contentType: 'image/png' });
+    const file = await t.findFile(res.body[0].id);
+    expect(file.ext).toBe('.png');
+    expect(t.logs.join('\n')).toContain('reason: larger');
+  });
+
+  it('applies the default to REST and programmatic uploads', async () => {
+    const rest = await t.restUpload(await makePng(), { filename: 'rest.png', contentType: 'image/png' });
+    expect(rest.status).toBe(200);
+    expect((await t.findFile(rest.body[0].id)).ext).toBe('.webp');
+
+    const [programmatic] = await t.serviceUpload(await makePng(), {
+      filename: 'prog.png',
+      contentType: 'image/png',
+    });
+    expect(programmatic!.ext).toBe('.webp');
+  });
+
+  it('does not convert on Replace media: the file keeps its format and the reason is logged', async () => {
+    const created = await t.upload(await makePng(), {
+      filename: 'orig.png',
+      contentType: 'image/png',
+      fileInfo: { webpify: { convert: false } },
+    });
+    const id = created.body[0].id;
+    const replaced = await t.replace(id, await makePng(800, 600), {
+      filename: 'new.png',
+      contentType: 'image/png',
+    });
+    expect(replaced.status).toBe(200);
+    const file = await t.findFile(id);
+    expect(file.ext).toBe('.png');
+    expect(file.mime).toBe('image/png');
+    expect(await sniffFormat(t.readStored(file.url))).toBe('png');
+    expect(t.logs.join('\n')).toContain('reason: replace');
+  });
+});
