@@ -1,4 +1,3 @@
-import { getFetchClient } from '@strapi/strapi/admin';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
 import { attachUploadModal, type UploadDefaults } from './upload-modal/attach';
@@ -12,6 +11,7 @@ const adminLocale = (): string => {
 };
 
 async function loadDefaults(): Promise<UploadDefaults> {
+  const { getFetchClient } = await import('@strapi/strapi/admin');
   const res: any = await getFetchClient().get(`/${PLUGIN_ID}/settings`);
   const s = res.data.data.settings;
   return {
