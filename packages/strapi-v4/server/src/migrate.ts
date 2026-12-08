@@ -1,0 +1,124 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import { FILE_UID, PAIR_UID } from './content-types';
+import { resolveSettings } from './settings';
+import { moveUsages, resolveEntries, type Entry } from './usage';
+
+export type Direction = 'forward' | 'backward';
+
+export interface PairRecord {
+  id: number;
+  originalId: number;
+  webpId: number;
+  jobId: number | null;
+}
+
+export interface MigrationReport {
+  pair: PairRecord;
+  direction: Direction;
+  entries: Entry[];
+}
+
+const webpName = (name: string) =>
+  /\.(png|jpe?g)$/i.test(name) ? name.replace(/\.(png|jpe?g)$/i, '.webp') : `${name}.webp`;
+
+async function readOriginal(strapi: any, file: { url: string }): Promise<Buffer> {
+  if (/^https?:\/\//i.test(file.url)) {
+    const res = await fetch(file.url);
+    if (!res.ok) throw new Error(`Could not download ${file.url}: HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+  const publicDir = strapi.dirs?.static?.public ?? path.join(strapi.dirs.app.root, 'public');
+  return fs.promises.readFile(path.join(publicDir, file.url));
+}
+
+/**
+ * The per-file unit step of a bulk job (ADR 0003): convert -> WebP copy ->
+ * move media-field usages in the database -> save the Pair. If anything after
+ * the copy was created fails, the copy is removed again and the usages stay on
+ * the Original (the DB part is one transaction).
+ */
+export async function migrateFile(
+  strapi: any,
+  fileId: number,
+  jobId: number | null,
+): Promise<ItemOutcome> {
+  const original = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId }, populate: ['folder'] });
+  if (!original) return { status: 'skipped', reason: 'missing' };
+  if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
+    return { status: 'skipped', reason: 'paired' };
+  }
+
+  const settings = await resolveSettings(strapi);
+  const result = await convertImage(await readOriginal(strapi, original), {
+    mime: original.mime,
+    quality: settings.quality,
+    keepIfLarger: settings.keepIfLarger,
+  });
+  if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
+
+  const uploadService = strapi.plugin('upload').service('upload');
+  const name = webpName(original.name);
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'webpify-copy-'));
+  let copy: any;
+  try {
+    const tmpFile = path.join(tmpDir, name.replace(/[\\/]/g, '_'));
+    await fs.promises.writeFile(tmpFile, result.buffer);
+    [copy] = await uploadService.upload({
+      data: {
+        fileInfo: {
+          name,
+          alternativeText: original.alternativeText,
+          caption: original.caption,
+          folder: original.folder?.id ?? null,
+        },
+      },
+      files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
+    });
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  let pair: PairRecord;
+  let moved: Awaited<ReturnType<typeof moveUsages>>;
+  try {
+    await strapi.db.transaction(async ({ trx }: { trx: any }) => {
+      moved = await moveUsages(strapi, trx, original.id, copy.id);
+      pair = await strapi.db.query(PAIR_UID).create({
+        data: {
+          originalId: original.id,
+          webpId: copy.id,
+          jobId,
+          originalBytes: Math.round(original.size * 1000),
+          webpBytes: result.bytes,
+        },
+      });
+    });
+  } catch (err) {
+    await uploadService.remove(copy).catch((e: unknown) => strapi.log.error(`[webpify] cleanup failed: ${e}`));
+    throw err;
+  }
+
+  await notifyMigrated(strapi, {
+    pair: pair!,
+    direction: 'forward',
+    entries: await resolveEntries(strapi, moved!),
+  });
+  return { status: 'done' };
+}
+
+/**
+ * `afterMigrate` (config) and the `webpify.migrated` event. A failing hook is
+ * logged, never undone: the migration itself already succeeded.
+ */
+export async function notifyMigrated(strapi: any, report: MigrationReport): Promise<void> {
+  const hook = strapi.config.get('plugin.webpify.afterMigrate');
+  try {
+    if (typeof hook === 'function') await hook(report);
+  } catch (err) {
+    strapi.log.error(`[webpify] afterMigrate hook failed: ${err instanceof Error ? err.message : err}`);
+  }
+  await strapi.eventHub.emit('webpify.migrated', report);
+}

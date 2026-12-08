@@ -6,6 +6,8 @@ export interface WebpifySettings {
   keepIfLarger: boolean;
   maxSyncMB: number;
   maxSyncMegapixels: number;
+  /** Pause between files of a bulk job (ms); keeps the server responsive. */
+  jobDelayMs: number;
 }
 
 export const DEFAULT_SETTINGS: WebpifySettings = {
@@ -15,6 +17,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   keepIfLarger: false,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
+  jobDelayMs: 200,
 };
 
 /** Fields an admin may override from the settings page (stored in the plugin store). */
