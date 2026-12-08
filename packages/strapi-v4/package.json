@@ -1,0 +1,76 @@
+{
+  "name": "@strapi-plugin-webpify/strapi-v4",
+  "version": "1.0.0",
+  "description": "Convert PNG and JPEG uploads and existing Media Library images to WebP in Strapi v4.",
+  "license": "MIT",
+  "author": "Batuhan Kaya",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/batuky/strapi-plugin-webpify.git",
+    "directory": "packages/strapi-v4"
+  },
+  "homepage": "https://github.com/batuky/strapi-plugin-webpify#readme",
+  "bugs": {
+    "url": "https://github.com/batuky/strapi-plugin-webpify/issues"
+  },
+  "keywords": [
+    "strapi",
+    "strapi-plugin",
+    "strapi-v4",
+    "webpify",
+    "webp",
+    "media-library",
+    "image-optimization"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "strapi-v4"
+  },
+  "main": "./strapi-server.js",
+  "files": [
+    "dist",
+    "strapi-server.js",
+    "strapi-admin.js"
+  ],
+  "strapi": {
+    "name": "webpify",
+    "displayName": "Webpify",
+    "description": "Convert PNG and JPEG images to WebP on upload, and convert existing Media Library files while preserving originals and migrating usages.",
+    "kind": "plugin"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "peerDependencies": {
+    "@strapi/strapi": "^4.20.0"
+  },
+  "devDependencies": {
+    "@strapi-plugin-webpify/core": "workspace:*",
+    "@strapi/design-system": "1.19.0",
+    "@strapi/helper-plugin": "4.26.2",
+    "@strapi/plugin-i18n": "4.26.2",
+    "@strapi/strapi": "4.26.2",
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@types/react-router-dom": "^5.3.3",
+    "@types/supertest": "^6.0.3",
+    "better-sqlite3": "11.10.0",
+    "jsdom": "^26.1.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-intl": "6.4.1",
+    "react-router-dom": "5.3.4",
+    "sharp": "0.32.6",
+    "styled-components": "5.3.3",
+    "supertest": "7.1.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "collectionType",
+  "collectionName": "articles",
+  "info": { "singularName": "article", "pluralName": "articles", "displayName": "Article" },
+  "options": { "draftAndPublish": true },
+  "pluginOptions": { "i18n": { "localized": true } },
+  "attributes": {
+    "title": { "type": "string", "pluginOptions": { "i18n": { "localized": true } } },
+    "summary": { "type": "text", "pluginOptions": { "i18n": { "localized": true } } },
+    "editor": { "type": "customField", "customField": "global::rich-editor", "pluginOptions": { "i18n": { "localized": true } } },
+    "cover": { "type": "media", "multiple": false, "allowedTypes": ["images", "files"], "pluginOptions": { "i18n": { "localized": true } } },
+    "gallery": { "type": "media", "multiple": true, "allowedTypes": ["images", "files"], "pluginOptions": { "i18n": { "localized": true } } },
+    "body": { "type": "richtext", "pluginOptions": { "i18n": { "localized": true } } },
+    "content": { "type": "blocks", "pluginOptions": { "i18n": { "localized": true } } },
+    "meta": { "type": "json", "pluginOptions": { "i18n": { "localized": true } } },
+    "hero": { "type": "component", "repeatable": false, "component": "shared.image-block", "pluginOptions": { "i18n": { "localized": true } } },
+    "sections": { "type": "dynamiczone", "components": ["shared.image-block", "shared.text-block"], "pluginOptions": { "i18n": { "localized": true } } }
+  }
+}

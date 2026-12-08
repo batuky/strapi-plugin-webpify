@@ -1,0 +1,12 @@
+packages:
+  - 'packages/*'
+
+autoInstallPeers: false
+
+allowBuilds:
+  esbuild: true
+  sharp: true
+  better-sqlite3: true
+  '@strapi/strapi': false
+  '@swc/core': false
+  core-js-pure: false

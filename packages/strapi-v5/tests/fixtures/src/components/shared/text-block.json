@@ -1,0 +1,5 @@
+{
+  "collectionName": "components_shared_text_blocks",
+  "info": { "displayName": "Text block" },
+  "attributes": { "text": { "type": "richtext" } }
+}

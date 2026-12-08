@@ -1,0 +1,95 @@
+import sharp from 'sharp';
+
+export type SkipReason = 'larger' | 'threshold' | 'unsupported';
+
+export interface ConvertOptions {
+  /** Declared MIME type of the input. Only JPEG and PNG are converted. */
+  mime: string;
+  /** WebP quality (1-100). Default 80. */
+  quality?: number;
+  /** Keep the WebP even when it is bigger than the input. Default false. */
+  keepIfLarger?: boolean;
+  /** Skip inputs bigger than this many MB (checked before decoding). No limit when unset. */
+  maxSyncMB?: number;
+  /** Skip inputs with more than this many megapixels (header only). No limit when unset. */
+  maxSyncMegapixels?: number;
+  /** sharp decompression-bomb guard, in pixels. Default 268402689 (sharp's own default). */
+  limitInputPixels?: number;
+}
+
+export interface ConvertedResult {
+  status: 'converted';
+  buffer: Buffer;
+  mime: 'image/webp';
+  width: number;
+  height: number;
+  bytes: number;
+  originalBytes: number;
+}
+
+export interface SkippedResult {
+  status: 'skipped';
+  reason: SkipReason;
+}
+
+export type ConvertResult = ConvertedResult | SkippedResult;
+
+export const DEFAULT_QUALITY = 80;
+const DEFAULT_LIMIT_INPUT_PIXELS = 268402689;
+const SUPPORTED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png']);
+
+let sharpConfigured = false;
+export function configureSharp(): void {
+  if (sharpConfigured) return;
+  sharp.concurrency(1);
+  sharp.cache(false);
+  sharpConfigured = true;
+}
+
+/**
+ * Strapi-independent converter: image buffer + options -> WebP buffer, or a
+ * "skipped" decision with the reason. Never mutates its input.
+ */
+export async function convertImage(
+  input: Buffer,
+  options: ConvertOptions,
+): Promise<ConvertResult> {
+  if (!SUPPORTED_MIMES.has(options.mime.toLowerCase())) {
+    return { status: 'skipped', reason: 'unsupported' };
+  }
+
+  if (options.maxSyncMB !== undefined && input.length > options.maxSyncMB * 1024 * 1024) {
+    return { status: 'skipped', reason: 'threshold' };
+  }
+
+  configureSharp();
+  const limitInputPixels = options.limitInputPixels ?? DEFAULT_LIMIT_INPUT_PIXELS;
+
+  if (options.maxSyncMegapixels !== undefined) {
+    // metadata() reads the header only; no pixel decode.
+    const meta = await sharp(input, { limitInputPixels }).metadata();
+    const pixels = (meta.width ?? 0) * (meta.height ?? 0);
+    if (pixels > options.maxSyncMegapixels * 1_000_000) {
+      return { status: 'skipped', reason: 'threshold' };
+    }
+  }
+
+  const { data, info } = await sharp(input, { limitInputPixels })
+    .rotate() // apply EXIF orientation: metadata is stripped from the output
+    .webp({ quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 })
+    .toBuffer({ resolveWithObject: true });
+
+  if (data.length > input.length && !options.keepIfLarger) {
+    return { status: 'skipped', reason: 'larger' };
+  }
+
+  return {
+    status: 'converted',
+    buffer: data,
+    mime: 'image/webp',
+    width: info.width,
+    height: info.height,
+    bytes: data.length,
+    originalBytes: input.length,
+  };
+}
