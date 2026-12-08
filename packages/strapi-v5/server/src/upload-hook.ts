@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { convertImage } from '@strapi-plugin-webpify/core';
+import { configureSharp, convertImage } from '@strapi-plugin-webpify/core';
 import { decideUpload, type UploadChoice } from './decision';
 import { resolveSettings } from './settings';
 
@@ -35,6 +35,9 @@ async function isFolderExcluded(strapi: any, file: any, excluded: Array<string |
  * sees `fileInfo`, so `upload.upload` / `upload.replace` record the per-file choice by temp path.
  */
 export function installUploadHook(strapi: any): void {
+  // Strapi reads uploads with sharp(filepath); libvips' file cache would keep those
+  // temp files open and Windows then refuses to delete them (EBUSY). Disable it up front.
+  configureSharp();
   const uploadService = strapi.plugin('upload').service('upload');
   const imageService = strapi.plugin('upload').service('image-manipulation');
 

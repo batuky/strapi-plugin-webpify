@@ -39,7 +39,7 @@ const DEFAULT_LIMIT_INPUT_PIXELS = 268402689;
 const SUPPORTED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png']);
 
 let sharpConfigured = false;
-function configureSharp(): void {
+export function configureSharp(): void {
   if (sharpConfigured) return;
   sharp.concurrency(1);
   sharp.cache(false);

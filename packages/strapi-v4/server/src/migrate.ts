@@ -6,7 +6,7 @@ import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { moveUsages, resolveEntries, type Entry } from './usage';
 
-export type Direction = 'forward' | 'backward';
+export type Direction = 'forward' | 'revert';
 
 export interface PairRecord {
   id: number;

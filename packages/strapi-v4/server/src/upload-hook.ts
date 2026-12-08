@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { convertImage } from '@strapi-plugin-webpify/core';
+import { configureSharp, convertImage } from '@strapi-plugin-webpify/core';
 import { resolveSettings, type WebpifySettings } from './settings';
 
 /** Per-file choice carried from the upload request to `optimize` (ADR 0004). */
@@ -34,6 +34,9 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
  * the `optimize` override.
  */
 export function installUploadHook(strapi: any): void {
+  // Strapi reads uploads with sharp(filepath); libvips' file cache would keep those
+  // temp files open and Windows then refuses to delete them (EBUSY). Disable it up front.
+  configureSharp();
   const uploadPlugin = strapi.plugin('upload');
   const uploadService = uploadPlugin.service('upload');
   const imageManipulation = uploadPlugin.service('image-manipulation');
