@@ -1,0 +1,21 @@
+{
+  "settings.name": "WebP",
+  "settings.title": "Webpify",
+  "settings.subtitle": "Configure how uploads are converted to WebP.",
+  "settings.save": "Save",
+  "settings.reset": "Reset to default",
+  "settings.saved": "Settings saved.",
+  "settings.resetDone": "Settings reset to the configured defaults.",
+  "settings.error": "Something went wrong.",
+  "settings.overridden": "These values override the plugin config.",
+  "settings.convertOnUpload.label": "Convert uploads to WebP",
+  "settings.convertOnUpload.hint": "PNG and JPEG uploads are converted automatically unless you opt out per upload.",
+  "settings.quality.label": "Quality",
+  "settings.quality.hint": "WebP quality from 1 to 100.",
+  "settings.excludedFolders.label": "Excluded folders",
+  "settings.excludedFolders.hint": "Comma-separated folder names or ids. Subfolders are excluded too.",
+  "settings.keepIfLarger.label": "Keep the converted file even if it is larger",
+  "settings.keepIfLarger.hint": "When off, the original is kept if WebP would be larger.",
+  "settings.on": "On",
+  "settings.off": "Off"
+}

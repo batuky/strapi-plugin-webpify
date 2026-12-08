@@ -1,0 +1,135 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useIntl } from 'react-intl';
+import { Box, Button, ContentLayout, Flex, HeaderLayout, Main, NumberInput, TextInput, ToggleInput, Typography } from '@strapi/design-system';
+import { CheckPagePermissions, useFetchClient, useNotification } from '@strapi/helper-plugin';
+import { PERMISSIONS, getTrad } from '../pluginId';
+
+interface Settings {
+  convertOnUpload: boolean;
+  quality: number;
+  excludedFolders: Array<number | string>;
+  keepIfLarger: boolean;
+}
+interface View {
+  settings: Settings;
+  defaults: Settings;
+  overridden: boolean;
+}
+
+const parseFolders = (text: string): Array<number | string> =>
+  text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+
+const Page = () => {
+  const { formatMessage } = useIntl();
+  const t = (id: string) => formatMessage({ id: getTrad(id) });
+  const toggleNotification = useNotification();
+  const { get, put, del } = useFetchClient();
+  const [view, setView] = useState<View | null>(null);
+  const [form, setForm] = useState<Settings | null>(null);
+  const [foldersText, setFoldersText] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const apply = useCallback((next: View) => {
+    setView(next);
+    setForm(next.settings);
+    setFoldersText(next.settings.excludedFolders.join(', '));
+  }, []);
+
+  const notify = (type: 'success' | 'warning', id: string) =>
+    toggleNotification({ type, message: { id: getTrad(id), defaultMessage: id } });
+
+  useEffect(() => {
+    get('/webpify/settings')
+      .then((res: any) => apply(res.data.data))
+      .catch(() => notify('warning', 'settings.error'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const run = async (action: () => Promise<any>, okMessage: string) => {
+    setBusy(true);
+    try {
+      const res = await action();
+      apply(res.data.data);
+      notify('success', okMessage);
+    } catch {
+      notify('warning', 'settings.error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!view || !form) return <Main aria-busy="true" />;
+
+  return (
+    <Main>
+      <HeaderLayout
+        title={t('settings.title')}
+        subtitle={t('settings.subtitle')}
+        primaryAction={
+          <Button
+            loading={busy}
+            onClick={() => run(() => put('/webpify/settings', { ...form, excludedFolders: parseFolders(foldersText) }), 'settings.saved')}
+          >
+            {t('settings.save')}
+          </Button>
+        }
+        secondaryAction={
+          <Button variant="tertiary" disabled={busy || !view.overridden} onClick={() => run(() => del('/webpify/settings'), 'settings.resetDone')}>
+            {t('settings.reset')}
+          </Button>
+        }
+      />
+      <ContentLayout>
+        <Box background="neutral0" hasRadius shadow="filterShadow" padding={6}>
+          <Flex direction="column" alignItems="stretch" gap={6}>
+            {view.overridden && <Typography textColor="neutral600">{t('settings.overridden')}</Typography>}
+            <ToggleInput
+              name="convertOnUpload"
+              label={t('settings.convertOnUpload.label')}
+              hint={t('settings.convertOnUpload.hint')}
+              onLabel={t('settings.on')}
+              offLabel={t('settings.off')}
+              checked={form.convertOnUpload}
+              onChange={(e: any) => setForm({ ...form, convertOnUpload: e.target.checked })}
+            />
+            <NumberInput
+              name="quality"
+              label={t('settings.quality.label')}
+              hint={t('settings.quality.hint')}
+              value={form.quality}
+              onValueChange={(value: number | undefined) => setForm({ ...form, quality: value ?? form.quality })}
+            />
+            <TextInput
+              name="excludedFolders"
+              label={t('settings.excludedFolders.label')}
+              hint={t('settings.excludedFolders.hint')}
+              value={foldersText}
+              onChange={(e: any) => setFoldersText(e.target.value)}
+            />
+            <ToggleInput
+              name="keepIfLarger"
+              label={t('settings.keepIfLarger.label')}
+              hint={t('settings.keepIfLarger.hint')}
+              onLabel={t('settings.on')}
+              offLabel={t('settings.off')}
+              checked={form.keepIfLarger}
+              onChange={(e: any) => setForm({ ...form, keepIfLarger: e.target.checked })}
+            />
+          </Flex>
+        </Box>
+      </ContentLayout>
+    </Main>
+  );
+};
+
+const SettingsPage = () => (
+  <CheckPagePermissions permissions={PERMISSIONS.settings}>
+    <Page />
+  </CheckPagePermissions>
+);
+
+export default SettingsPage;

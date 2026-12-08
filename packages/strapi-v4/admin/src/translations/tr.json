@@ -1,0 +1,21 @@
+{
+  "settings.name": "WebP",
+  "settings.title": "Webpify",
+  "settings.subtitle": "Yüklemelerin WebP'ye nasıl dönüştürüleceğini ayarlayın.",
+  "settings.save": "Kaydet",
+  "settings.reset": "Varsayılana dön",
+  "settings.saved": "Ayarlar kaydedildi.",
+  "settings.resetDone": "Ayarlar yapılandırmadaki varsayılanlara döndürüldü.",
+  "settings.error": "Bir şeyler ters gitti.",
+  "settings.overridden": "Bu değerler eklenti yapılandırmasını eziyor.",
+  "settings.convertOnUpload.label": "Yüklemeleri WebP'ye dönüştür",
+  "settings.convertOnUpload.hint": "PNG ve JPEG yüklemeleri, yükleme sırasında vazgeçilmediği sürece otomatik dönüştürülür.",
+  "settings.quality.label": "Kalite",
+  "settings.quality.hint": "1 ile 100 arasında WebP kalitesi.",
+  "settings.excludedFolders.label": "Hariç tutulan klasörler",
+  "settings.excludedFolders.hint": "Virgülle ayrılmış klasör adları veya idleri. Alt klasörler de hariç tutulur.",
+  "settings.keepIfLarger.label": "Dönüştürülen dosya daha büyük olsa bile koru",
+  "settings.keepIfLarger.hint": "Kapalıyken WebP daha büyük çıkarsa orijinal dosya korunur.",
+  "settings.on": "Açık",
+  "settings.off": "Kapalı"
+}

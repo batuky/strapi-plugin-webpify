@@ -1,0 +1,10 @@
+import { requires } from './permissions';
+
+export const adminRoutes = {
+  type: 'admin',
+  routes: [
+    { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
+    { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
+    { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },
+  ],
+};
