@@ -69,11 +69,16 @@ export interface BootOptions {
   webpify?: Record<string, unknown>;
   /** Extra Strapi plugin config merged over the defaults (e.g. `{ upload: {...} }`). */
   plugins?: Record<string, unknown>;
+  /** Reuse an existing temp root (SQLite DB + uploads) to simulate a real Strapi restart. */
+  rootDir?: string;
+  /** Keep the temp root on destroy() so a follow-up bootApp({ rootDir }) can restart against it. */
+  keepRoot?: boolean;
 }
 
 export interface TestApp {
   /** The live Strapi instance (for DB / service access; do not assert on internals). */
   strapi: any;
+  rootDir: string;
   appDir: string;
   /** Super admin client. */
   admin: Client;
@@ -119,15 +124,17 @@ function writeConfig(appDir: string, dbFile: string, opts: BootOptions): void {
 }
 
 export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'webpify-v5-'));
+  const root = opts.rootDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'webpify-v5-'));
   const appDir = path.join(root, 'app');
-  fs.mkdirSync(appDir, { recursive: true });
-  fs.cpSync(FIXTURE_SRC, path.join(appDir, 'src'), { recursive: true });
-  fs.writeFileSync(
-    path.join(appDir, 'package.json'),
-    JSON.stringify({ name: 'webpify-test-app', version: '0.0.0', private: true }),
-  );
-  fs.mkdirSync(path.join(appDir, 'public', 'uploads'), { recursive: true });
+  if (!fs.existsSync(appDir)) {
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.cpSync(FIXTURE_SRC, path.join(appDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(appDir, 'package.json'),
+      JSON.stringify({ name: 'webpify-test-app', version: '0.0.0', private: true }),
+    );
+    fs.mkdirSync(path.join(appDir, 'public', 'uploads'), { recursive: true });
+  }
   writeConfig(appDir, path.join(root, 'data.db'), opts);
 
   process.env.STRAPI_TELEMETRY_DISABLED = 'true';
@@ -188,14 +195,16 @@ export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
   const reg = await request(server)
     .post('/admin/register-admin')
     .send({ email: 'admin@test.local', password, firstname: 'Admin', lastname: 'User' });
-  if (!reg.body?.data?.token) throw new Error(`register-admin failed: ${JSON.stringify(reg.body)}`);
-  const admin = makeClient(reg.body.data.token);
+  const admin = reg.body?.data?.token
+    ? makeClient(reg.body.data.token)
+    : await adminLogin('admin@test.local', password);
 
   let userCounter = 0;
   const readUpload = (url: string) => fs.readFileSync(path.join(appDir, 'public', url));
 
   const app: TestApp = {
     strapi,
+    rootDir: root,
     appDir,
     admin,
     logs,
@@ -248,10 +257,12 @@ export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
       } finally {
         for (const [e, ls] of saved) for (const l of ls) process.on(e as never, l as never);
         process.chdir(previousCwd);
-        try {
-          fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-        } catch {
-          /* Windows may keep the sqlite file locked briefly */
+        if (!opts.keepRoot) {
+          try {
+            fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          } catch {
+            /* Windows may keep the sqlite file locked briefly */
+          }
         }
       }
     },

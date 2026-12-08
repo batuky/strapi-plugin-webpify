@@ -9,6 +9,14 @@ export interface WebpifySettings {
   /** Bulk conversion: parallel files and pause between files (ms). Config only. */
   concurrency: number;
   delayBetweenFilesMs: number;
+  /** Heap guard ratios (0..1) and polling interval (ms). Config only. */
+  heapPauseRatio: number;
+  heapResumeRatio: number;
+  heapPollMs: number;
+  /** Multi-pod DB lock TTL, heartbeat interval, and retry poll interval (ms). Config only. */
+  lockTtlMs: number;
+  lockHeartbeatMs: number;
+  lockRetryMs: number;
 }
 
 export const DEFAULT_SETTINGS: WebpifySettings = {
@@ -20,6 +28,12 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   maxSyncMegapixels: 40,
   concurrency: 1,
   delayBetweenFilesMs: 200,
+  heapPauseRatio: 0.7,
+  heapResumeRatio: 0.5,
+  heapPollMs: 1000,
+  lockTtlMs: 30_000,
+  lockHeartbeatMs: 10_000,
+  lockRetryMs: 1000,
 };
 
 /** Keys an admin may override from the settings page (stored in the plugin store). */
@@ -46,11 +60,19 @@ const RULES: Record<string, Rule> = {
     'must be an array of folder names or ids',
   ],
 };
+const ratio = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
+
 const CONFIG_ONLY_RULES: Record<string, Rule> = {
   maxSyncMB: [positive, 'must be a positive number'],
   maxSyncMegapixels: [positive, 'must be a positive number'],
   concurrency: [(v) => Number.isInteger(v) && (v as number) >= 1, 'must be a positive integer'],
   delayBetweenFilesMs: [(v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'must be zero or more'],
+  heapPauseRatio: [ratio, 'must be a number between 0 and 1'],
+  heapResumeRatio: [ratio, 'must be a number between 0 and 1'],
+  heapPollMs: [positive, 'must be a positive number'],
+  lockTtlMs: [positive, 'must be a positive number'],
+  lockHeartbeatMs: [positive, 'must be a positive number'],
+  lockRetryMs: [positive, 'must be a positive number'],
 };
 
 /** Returns human-readable problems; empty when valid. `allowConfigOnly` admits ops keys (config only). */
@@ -65,6 +87,12 @@ export function validateSettings(input: unknown, allowConfigOnly = false): strin
       continue;
     }
     if (value !== undefined && !rule[0](value)) errors.push(`${key} ${rule[1]}`);
+  }
+  if (allowConfigOnly && errors.length === 0) {
+    const rec = input as Record<string, unknown>;
+    const pause = (rec.heapPauseRatio as number | undefined) ?? DEFAULT_SETTINGS.heapPauseRatio;
+    const resume = (rec.heapResumeRatio as number | undefined) ?? DEFAULT_SETTINGS.heapResumeRatio;
+    if (resume >= pause) errors.push('heapResumeRatio must be less than heapPauseRatio');
   }
   return errors;
 }

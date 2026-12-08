@@ -29,6 +29,10 @@ export default {
   },
   bootstrap({ strapi }: { strapi: any }) {
     installUploadHook(strapi);
+    void strapi.plugin('webpify').service('bulk').recover();
+  },
+  async destroy({ strapi }: { strapi: any }) {
+    await strapi.plugin('webpify').service('bulk').shutdown();
   },
   config: {
     default: { ...DEFAULT_SETTINGS },
@@ -38,10 +42,12 @@ export default {
     },
   },
   contentTypes,
+  services: {
+    bulk: ({ strapi }: { strapi: any }): BulkService => createBulkService(strapi),
+  },
   controllers: {
     bulk: ({ strapi }: { strapi: any }) => {
-      let service: BulkService | undefined;
-      const bulk = () => (service ??= createBulkService(strapi));
+      const bulk = (): BulkService => strapi.plugin('webpify').service('bulk');
       return {
         async candidates(ctx: any) {
           ctx.body = await listCandidates(strapi, parseFilter(ctx.query), parsePage(ctx.query));
@@ -61,6 +67,21 @@ export default {
         },
         async getJob(ctx: any) {
           const job = await bulk().view(Number(ctx.params.id));
+          if (!job) return ctx.notFound('Job not found');
+          ctx.body = { data: job };
+        },
+        async pauseJob(ctx: any) {
+          const job = await bulk().pause(Number(ctx.params.id));
+          if (!job) return ctx.notFound('Job not found');
+          ctx.body = { data: job };
+        },
+        async resumeJob(ctx: any) {
+          const job = await bulk().resume(Number(ctx.params.id));
+          if (!job) return ctx.notFound('Job not found');
+          ctx.body = { data: job };
+        },
+        async cancelJob(ctx: any) {
+          const job = await bulk().cancel(Number(ctx.params.id));
           if (!job) return ctx.notFound('Job not found');
           ctx.body = { data: job };
         },
@@ -90,6 +111,9 @@ export default {
         { method: 'GET', path: '/candidates', handler: 'bulk.candidates', config: requires('read') },
         { method: 'POST', path: '/jobs', handler: 'bulk.startJob', config: requires('convert') },
         { method: 'GET', path: '/jobs/:id', handler: 'bulk.getJob', config: requires('read') },
+        { method: 'POST', path: '/jobs/:id/pause', handler: 'bulk.pauseJob', config: requires('convert') },
+        { method: 'POST', path: '/jobs/:id/resume', handler: 'bulk.resumeJob', config: requires('convert') },
+        { method: 'POST', path: '/jobs/:id/cancel', handler: 'bulk.cancelJob', config: requires('convert') },
         { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
         { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
         { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },

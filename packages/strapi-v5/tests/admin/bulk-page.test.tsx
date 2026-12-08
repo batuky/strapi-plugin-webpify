@@ -30,6 +30,25 @@ function makeApi(overrides: Partial<BulkApi> = {}): BulkApi {
       counts: { total: 2, pending: 0, done: 2, skipped: 0, failed: 0 },
       items: [],
     }),
+    pause: vi.fn().mockResolvedValue({
+      id: 7,
+      status: 'paused',
+      pauseReason: 'user',
+      counts: { total: 2, pending: 1, done: 1, skipped: 0, failed: 0 },
+      items: [],
+    }),
+    resume: vi.fn().mockResolvedValue({
+      id: 7,
+      status: 'running',
+      counts: { total: 2, pending: 1, done: 1, skipped: 0, failed: 0 },
+      items: [],
+    }),
+    cancel: vi.fn().mockResolvedValue({
+      id: 7,
+      status: 'cancelled',
+      counts: { total: 2, pending: 1, done: 1, skipped: 0, failed: 0 },
+      items: [],
+    }),
     ...overrides,
   };
 }
@@ -74,5 +93,53 @@ describe('BulkConversion', () => {
     renderBulk(api, { locale: 'tr' });
     await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
     expect(screen.getByRole('button', { name: /webp'ye çevir/i })).toBeTruthy();
+  });
+
+  it('shows remaining count, failure reasons, and pause/resume/cancel controls', async () => {
+    const runningJob = {
+      id: 7,
+      status: 'running',
+      counts: { total: 3, pending: 1, done: 1, skipped: 0, failed: 1 },
+      items: [
+        { fileId: 1, fileName: 'hero.png', status: 'done' },
+        { fileId: 2, fileName: 'broken.jpg', status: 'failed', reason: 'disk full' },
+        { fileId: 3, fileName: 'next.png', status: 'pending' },
+      ],
+    };
+    const pausedJob = { ...runningJob, status: 'paused', pauseReason: 'user' as const };
+    const cancelledJob = { ...runningJob, status: 'cancelled' };
+    let current: typeof runningJob | typeof pausedJob | typeof cancelledJob = runningJob;
+
+    const api = makeApi({
+      start: vi.fn().mockImplementation(async () => (current = runningJob)),
+      job: vi.fn().mockImplementation(async () => current),
+      pause: vi.fn().mockImplementation(async () => (current = pausedJob)),
+      resume: vi.fn().mockImplementation(async () => (current = runningJob)),
+      cancel: vi.fn().mockImplementation(async () => (current = cancelledJob)),
+    });
+
+    renderBulk(api);
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /select all/i }));
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+
+    // Shows processed, remaining, skipped, failed counts and the failure reason.
+    await waitFor(() => expect(screen.getByText(/1 remaining/i)).toBeTruthy());
+    expect(screen.getByText(/broken\.jpg/i)).toBeTruthy();
+    expect(screen.getByText(/disk full/i)).toBeTruthy();
+
+    // Pause -> switches to Resume button.
+    fireEvent.click(screen.getByRole('button', { name: /^pause$/i }));
+    await waitFor(() => expect(api.pause).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^resume$/i })).toBeTruthy());
+
+    // Resume -> calls resume API.
+    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+    await waitFor(() => expect(api.resume).toHaveBeenCalledWith(7));
+
+    // Cancel -> calls cancel API and shows Cancelled status.
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    await waitFor(() => expect(api.cancel).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(screen.getByText(/cancelled:/i)).toBeTruthy());
   });
 });

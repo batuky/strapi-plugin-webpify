@@ -23,8 +23,9 @@ export interface CandidateQuery {
 export interface JobView {
   id: number;
   status: string;
+  pauseReason?: 'user' | 'heap' | null;
   counts: { total: number; pending: number; done: number; skipped: number; failed: number };
-  items: Array<{ fileId: number; status: string; reason?: string }>;
+  items: Array<{ fileId: number; fileName?: string; status: string; reason?: string }>;
 }
 
 export interface BulkApi {
@@ -34,6 +35,9 @@ export interface BulkApi {
   }>;
   start(body: { fileIds?: number[]; all?: boolean; filter?: Omit<CandidateQuery, 'page' | 'pageSize'> }): Promise<JobView>;
   job(id: number): Promise<JobView>;
+  pause(id: number): Promise<JobView>;
+  resume(id: number): Promise<JobView>;
+  cancel(id: number): Promise<JobView>;
 }
 
 interface Props {
@@ -82,7 +86,8 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const follow = (id: number) => {
+  const follow = (id: number, immediate = true) => {
+    clearTimeout(timer.current);
     const tick = async () => {
       try {
         const view = await api.job(id);
@@ -97,7 +102,25 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
       }
       timer.current = setTimeout(tick, pollMs);
     };
-    void tick();
+    if (immediate) void tick();
+    else timer.current = setTimeout(tick, pollMs);
+  };
+
+  const control = async (action: 'pause' | 'resume' | 'cancel') => {
+    if (!job) return;
+    clearTimeout(timer.current);
+    try {
+      const view = await api[action](job.id);
+      setJob(view);
+      setError(false);
+      if (view.status === 'completed' || view.status === 'cancelled') {
+        void load();
+      } else {
+        follow(view.id, false);
+      }
+    } catch {
+      setError(true);
+    }
   };
 
   const start = async () => {
@@ -172,19 +195,59 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
 
       {error && <Typography textColor="danger600">{t('bulk.error')}</Typography>}
 
-      {job && (
-        <Box background="neutral100" padding={4} hasRadius>
-          <Typography>
-            {t('bulk.progress', {
-              status: t(`bulk.status.${job.status}`),
-              done: job.counts.done,
-              skipped: job.counts.skipped,
-              failed: job.counts.failed,
-              total: job.counts.total,
-            })}
-          </Typography>
-        </Box>
-      )}
+      {job && (() => {
+        const statusLabel =
+          job.status === 'paused' && job.pauseReason === 'heap'
+            ? t('bulk.status.paused.heap')
+            : t(`bulk.status.${job.status}`);
+        const failedItems = job.items.filter((i) => i.status === 'failed');
+        return (
+          <Box background="neutral100" padding={4} hasRadius>
+            <Flex direction="column" alignItems="stretch" gap={3}>
+              <Flex justifyContent="space-between" alignItems="center" wrap="wrap" gap={2}>
+                <Typography>
+                  {t('bulk.progress', {
+                    status: statusLabel,
+                    done: job.counts.done,
+                    pending: job.counts.pending,
+                    skipped: job.counts.skipped,
+                    failed: job.counts.failed,
+                    total: job.counts.total,
+                  })}
+                </Typography>
+                {running && canConvert && (
+                  <Flex gap={2}>
+                    {job.status === 'paused' ? (
+                      <Button variant="secondary" onClick={() => void control('resume')}>
+                        {t('bulk.action.resume')}
+                      </Button>
+                    ) : (
+                      <Button variant="secondary" onClick={() => void control('pause')}>
+                        {t('bulk.action.pause')}
+                      </Button>
+                    )}
+                    <Button variant="danger-light" onClick={() => void control('cancel')}>
+                      {t('bulk.action.cancel')}
+                    </Button>
+                  </Flex>
+                )}
+              </Flex>
+              {failedItems.length > 0 && (
+                <Flex direction="column" alignItems="stretch" gap={1}>
+                  <Typography fontWeight="bold" textColor="danger600">
+                    {t('bulk.failedItems')}
+                  </Typography>
+                  {failedItems.map((item) => (
+                    <Typography key={item.fileId} textColor="danger600">
+                      {item.fileName ?? `#${item.fileId}`}: {item.reason ?? t('bulk.unknownReason')}
+                    </Typography>
+                  ))}
+                </Flex>
+              )}
+            </Flex>
+          </Box>
+        );
+      })()}
 
       <Flex justifyContent="space-between" alignItems="center">
         <Typography>{t('bulk.selected', { count, total: pagination.total })}</Typography>
