@@ -41,6 +41,8 @@ interface Session {
   excluded: boolean;
   touchedConvert: boolean;
   touchedQuality: boolean;
+  /** Settings could not be read: strip and badges are removed and requests are left alone. */
+  unavailable?: boolean;
 }
 
 interface Prefs {
@@ -110,7 +112,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
     return text;
   };
 
-  const effective = (s: Session, file: File): boolean | null => s.overrides.get(file) ?? s.defaultConvert;
+  const effective = (s: Session, file: File): boolean | null => s.unavailable ? null : s.overrides.get(file) ?? s.defaultConvert;
 
   // --- remembered choice (per browser, "Seçimimi hatırla") ----------------------
   const storage = (): Storage | null => guard(() => (deps.storage === undefined ? win.localStorage : deps.storage)) ?? null;
@@ -138,7 +140,12 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
     try {
       settings = (await deps.api.get('/webpify/settings')).data.settings;
     } catch {
-      /* unreachable or no permission: keep converting, let the server pick the quality */
+      /* unreachable or no permission: do not guess, the server default applies */
+      s.unavailable = true;
+      s.defaultConvert = null;
+      s.overrides.clear();
+      guard(() => sync(s));
+      return;
     }
     let excluded = false;
     if (settings) excluded = await isExcluded(settings).catch(() => false);
@@ -172,6 +179,11 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
 
   /** Brings strip, badges and counters of the session in line with the current DOM. */
   const sync = (s: Session) => {
+    if (s.unavailable) {
+      s.strip?.el.remove();
+      s.dialog.querySelectorAll("[data-webpify-badge]").forEach((b) => b.remove());
+      return;
+    }
     const cards = cardsOf(s.dialog);
     if (cards.length) {
       s.files = new Set(cards.map(fileOfCard).filter((f): f is File => !!f && isConvertible(f)));

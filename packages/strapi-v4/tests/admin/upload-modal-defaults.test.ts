@@ -166,14 +166,16 @@ describe('graceful degradation', () => {
     release(settingsResponse());
   });
 
-  it('converts by default, without a quality, when the settings call fails (e.g. no permission)', async () => {
+  it('leaves fileInfo untouched and hides the strip and badges when the settings call fails (e.g. no permission)', async () => {
     install({ '/webpify/settings': new Error('403') });
     const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
     renderPendingModal(win.document, [a]);
     await flush();
 
     uploadRequest(win, a.file);
-    expect(sentFileInfo(sent[0]).webpify).toEqual({ convert: true });
+    expect(sentFileInfo(sent[0]).webpify).toBeUndefined();
+    expect(win.document.querySelector('[data-webpify-strip]')).toBeNull();
+    expect(win.document.querySelector('[data-webpify-badge]')).toBeNull();
   });
 
   it('never throws or blocks the upload on a malformed fileInfo', async () => {
