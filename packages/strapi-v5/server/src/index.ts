@@ -9,6 +9,7 @@ import {
   validateSettings,
 } from './settings';
 import { installUploadHook } from './upload-hook';
+import { countUsages } from './usage';
 
 const ACTIONS = ['read', 'convert', 'settings'] as const;
 
@@ -38,6 +39,11 @@ export default {
     },
   },
   contentTypes,
+  services: {
+    usage: ({ strapi }: { strapi: any }) => ({
+      count: (fileId: number) => countUsages(strapi, fileId),
+    }),
+  },
   controllers: {
     bulk: ({ strapi }: { strapi: any }) => {
       let service: BulkService | undefined;

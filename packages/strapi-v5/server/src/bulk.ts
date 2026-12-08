@@ -13,7 +13,8 @@ import {
 } from '@strapi-plugin-webpify/core';
 import { allCandidateIds, candidateWhere, FILE_UID, PAIR_UID, type CandidateFilter } from './candidates';
 import { resolveSettings } from './settings';
-import { findUsageEntries, moveUsages, type UsageEntry } from './usage';
+import { rewriteTextUrls } from './text-urls';
+import { findUsageEntries, mergeUsageEntries, moveUsages, resolveOwnerEntries, type UsageEntry } from './usage';
 
 const JOB_UID = 'plugin::webpify.job';
 const ITEM_UID = 'plugin::webpify.job-item';
@@ -146,8 +147,12 @@ export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutc
   let migrated: { pair: any; entries: UsageEntry[] };
   try {
     migrated = await strapi.db.transaction(async ({ trx }: { trx: any }) => {
-      const entries = await findUsageEntries(strapi, original.id, trx);
-      const usageCount = await moveUsages(strapi, original.id, webp.id, trx);
+      const mediaEntries = await findUsageEntries(strapi, original.id, trx);
+      const mediaCount = await moveUsages(strapi, original.id, webp.id, trx);
+      const text = await rewriteTextUrls(strapi, original, webp, trx);
+      const textEntries = await resolveOwnerEntries(strapi, text.owners, trx);
+      const entries = mergeUsageEntries(mediaEntries, textEntries);
+      const usageCount = mediaCount + text.count;
       const pair = await strapi.db.query(PAIR_UID).create({
         data: { originalId: original.id, webpId: webp.id, usageCount },
       });
