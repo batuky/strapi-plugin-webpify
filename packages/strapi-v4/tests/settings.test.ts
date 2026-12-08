@@ -1,0 +1,88 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bootApp, type TestApp } from './helpers/app';
+import { makePng } from './helpers/images';
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+describe('settings API', () => {
+  let t: TestApp;
+  beforeAll(async () => {
+    t = await bootApp({ webpifyConfig: { convertOnUpload: false, quality: 60, maxSyncMB: 7 } });
+  });
+  afterAll(() => t.destroy());
+
+  const get = (token = t.adminToken) => t.agent.get('/webpify/settings').set(auth(token));
+  const put = (body: unknown, token = t.adminToken) =>
+    t.agent.put('/webpify/settings').set(auth(token)).send(body as object);
+  const reset = (token = t.adminToken) => t.agent.delete('/webpify/settings').set(auth(token));
+  const uploadExt = async (name: string) => {
+    const res = await t.upload(await makePng(), { filename: name, contentType: 'image/png' });
+    return (await t.findFile(res.body[0].id)).ext;
+  };
+
+  it('opens with the config values and never exposes ops limits', async () => {
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.data.settings).toEqual({
+      convertOnUpload: false,
+      quality: 60,
+      excludedFolders: [],
+      keepIfLarger: false,
+    });
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync/);
+  });
+
+  it('saved values override config for later uploads, and reset restores config', async () => {
+    expect(await uploadExt('before.png')).toBe('.png');
+
+    const saved = await put({ convertOnUpload: true, quality: 90 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings).toMatchObject({ convertOnUpload: true, quality: 90 });
+    expect((await get()).body.data.settings).toMatchObject({ convertOnUpload: true, quality: 90 });
+    expect(await uploadExt('after.png')).toBe('.webp');
+
+    const restored = await reset();
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.settings).toMatchObject({ convertOnUpload: false, quality: 60 });
+    expect(await uploadExt('restored.png')).toBe('.png');
+  });
+
+  it('rejects invalid values with 400 and keeps the previous settings', async () => {
+    const bad = [
+      { quality: 0 },
+      { quality: 101 },
+      { quality: 'high' },
+      { convertOnUpload: 'yes' },
+      { excludedFolders: 'x' },
+      { excludedFolders: [{}] },
+      { keepIfLarger: 1 },
+    ];
+    for (const body of bad) expect((await put(body)).status).toBe(400);
+    expect((await get()).body.data.settings.quality).toBe(60);
+  });
+
+  it('ignores ops limits sent by the client', async () => {
+    const res = await put({ quality: 70, maxSyncMB: 999 });
+    expect(res.status).toBe(200);
+    const stored = await t.strapi.store({ type: 'plugin', name: 'webpify' }).get({ key: 'settings' });
+    expect(stored).not.toHaveProperty('maxSyncMB');
+    await reset();
+  });
+
+  it('is forbidden without the settings permission and allowed with it', async () => {
+    const denied = await t.createLimitedAdmin([], 'nosettings@example.com');
+    expect((await get(denied)).status).toBe(403);
+    expect((await put({ quality: 50 }, denied)).status).toBe(403);
+    expect((await reset(denied)).status).toBe(403);
+    expect((await t.agent.get('/webpify/settings')).status).toBe(401);
+
+    const allowed = await t.createLimitedAdmin(['plugin::webpify.settings'], 'settings@example.com');
+    expect((await get(allowed)).status).toBe(200);
+  });
+});
+
+describe('config validation', () => {
+  it('refuses to boot with invalid config values', async () => {
+    await expect(bootApp({ webpifyConfig: { quality: 500 } })).rejects.toThrow(/quality/);
+  });
+});
