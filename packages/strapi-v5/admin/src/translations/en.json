@@ -15,5 +15,13 @@
   "settings.saved": "Settings saved",
   "settings.resetDone": "Reverted to the config defaults",
   "settings.error": "Something went wrong. The settings were not changed.",
-  "settings.overridden": "Saved value"
+  "settings.overridden": "Saved value",
+  "upload.strip.toggle": "Convert to WebP",
+  "upload.strip.count": "{on}/{total} files",
+  "upload.strip.settings": "Conversion settings",
+  "upload.strip.quality": "Quality: {q}",
+  "upload.strip.remember": "Remember my choice",
+  "upload.badge.webp": "WEBP",
+  "upload.badge.original": "ORIGINAL",
+  "upload.strip.saving": "est. -{size}"
 }

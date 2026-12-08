@@ -15,5 +15,13 @@
   "settings.saved": "Ayarlar kaydedildi",
   "settings.resetDone": "Config varsayılanlarına dönüldü",
   "settings.error": "Bir sorun oluştu. Ayarlar değiştirilmedi.",
-  "settings.overridden": "Kaydedilmiş değer"
+  "settings.overridden": "Kaydedilmiş değer",
+  "upload.strip.toggle": "WebP'ye çevir",
+  "upload.strip.count": "{on}/{total} dosya",
+  "upload.strip.settings": "Dönüştürme ayarları",
+  "upload.strip.quality": "Kalite: {q}",
+  "upload.strip.remember": "Seçimimi hatırla",
+  "upload.badge.webp": "WEBP",
+  "upload.badge.original": "ORİJİNAL",
+  "upload.strip.saving": "tahmini -{size}"
 }
