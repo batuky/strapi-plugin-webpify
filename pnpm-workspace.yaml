@@ -1,0 +1,8 @@
+packages:
+  - 'packages/*'
+
+autoInstallPeers: false
+
+allowBuilds:
+  esbuild: true
+  sharp: true

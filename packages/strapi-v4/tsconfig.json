@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": { "@strapi-plugin-webpify/core": ["../core/src/index.ts"] }
+  },
+  "include": ["server/src/**/*.ts", "tests/**/*.ts", "tsup.config.ts"]
+}
