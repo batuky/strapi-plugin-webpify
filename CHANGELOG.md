@@ -2,7 +2,7 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
-## Unreleased
+## v4 `1.1.0` / v5 `2.1.0`
 
 ### Changed
 
