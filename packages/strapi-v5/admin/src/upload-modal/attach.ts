@@ -23,7 +23,9 @@ export interface UploadModalHandle {
   dispose(): void;
 }
 
-const FALLBACK_DEFAULTS: UploadDefaults = { convertOnUpload: true, quality: 80, excludedFolders: [] };
+const SAVED_FRACTION = { png: 0.5, jpeg: 0.25 };
+const formatBytes = (n: number) =>
+  n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${Math.round(n)} B`;
 const PREFS_KEY = 'webpify:upload-prefs';
 const MAX_CAPTURED = 200;
 const SUPPORTED = ['image/png', 'image/jpeg'];
@@ -234,7 +236,14 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     const toggle = strip.querySelector<HTMLElement>(`[${MARK}="toggle"]`)!;
     setText(toggle, t('upload.strip.toggle'));
     setAttr(toggle, 'aria-checked', on === 0 ? 'false' : on === files.length ? 'true' : 'mixed');
-    setText(strip.querySelector(`[${MARK}="count"]`)!, t('upload.strip.count', { on, total: files.length }));
+    const saved = files
+      .filter((f) => session!.choices.get(f))
+      .reduce((sum, f) => sum + f.size * (f.type === 'image/png' ? SAVED_FRACTION.png : SAVED_FRACTION.jpeg), 0);
+    const count = t('upload.strip.count', { on, total: files.length });
+    setText(
+      strip.querySelector(`[${MARK}="count"]`)!,
+      saved > 0 ? `${count} · ${t('upload.strip.saving', { size: formatBytes(saved) })}` : count,
+    );
     strip.querySelector(`[${MARK}="gear"]`)!.setAttribute('aria-label', t('upload.strip.settings'));
     const q = strip.querySelector<HTMLInputElement>(`[${MARK}="quality"]`)!;
     if (q.value !== String(session.quality)) q.value = String(session.quality);
@@ -338,10 +347,12 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
 
   options
     .loadDefaults()
-    .catch(() => FALLBACK_DEFAULTS)
     .then((d) => {
       defaults = d;
       schedule();
+    })
+    .catch(() => {
+      /* no settings (e.g. missing permission): no strip, no badges, requests stay untouched */
     });
 
   return {

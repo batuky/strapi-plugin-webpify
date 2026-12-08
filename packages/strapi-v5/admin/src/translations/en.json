@@ -22,5 +22,6 @@
   "upload.strip.quality": "Quality: {q}",
   "upload.strip.remember": "Remember my choice",
   "upload.badge.webp": "WEBP",
-  "upload.badge.original": "ORIGINAL"
+  "upload.badge.original": "ORIGINAL",
+  "upload.strip.saving": "est. -{size}"
 }

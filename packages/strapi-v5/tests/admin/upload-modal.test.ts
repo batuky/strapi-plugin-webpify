@@ -199,16 +199,38 @@ describe('upload modal (v5 legacy)', () => {
     expect(() => xhr.send('raw string body')).not.toThrow();
   });
 
-  it('keeps working when the defaults cannot be loaded', async () => {
+  it('renders nothing and leaves requests untouched when the settings call fails', async () => {
     handle = attachUploadModal({
       locale: 'en',
       loadDefaults: async () => {
-        throw new Error('offline');
+        throw new Error('403');
       },
     });
     await tick();
-    await openLegacyModal([png('a.png')]);
-    expect(strip()).toBeTruthy();
+    const files = [png('a.png')];
+    await openLegacyModal(files);
+    expect(document.querySelector('[data-webpify]')).toBeNull();
+    expect(infos(upload(files))).toEqual([{ name: 'a.png', folder: null }]);
+  });
+
+  it('renders nothing and leaves requests untouched while the settings call is pending', async () => {
+    handle = attachUploadModal({ locale: 'en', loadDefaults: () => new Promise(() => {}) });
+    const files = [png('a.png')];
+    await openLegacyModal(files);
+    expect(document.querySelector('[data-webpify]')).toBeNull();
+    expect(infos(upload(files))).toEqual([{ name: 'a.png', folder: null }]);
+  });
+
+  it('shows an estimated saving from fixed ratios (PNG 50%, JPEG 25%) for files set to convert', async () => {
+    const files = [png('a.png', 4096), new File([new Uint8Array(4096)], 'b.jpg', { type: 'image/jpeg' })];
+    await attach();
+    await openLegacyModal(files);
+    expect(strip().textContent).toContain('est. -3 KB'); // 2048 + 1024 bytes
+    badges()[0]!.click();
+    expect(strip().textContent).toContain('est. -1 KB');
+    stripToggle().click(); // mixed -> all on
+    stripToggle().click(); // all off
+    expect(strip().textContent).not.toContain('est.');
   });
 
   it('dispose restores XMLHttpRequest.send and removes injected nodes', async () => {

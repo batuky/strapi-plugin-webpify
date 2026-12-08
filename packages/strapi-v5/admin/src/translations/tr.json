@@ -22,5 +22,6 @@
   "upload.strip.quality": "Kalite: {q}",
   "upload.strip.remember": "Seçimimi hatırla",
   "upload.badge.webp": "WEBP",
-  "upload.badge.original": "ORİJİNAL"
+  "upload.badge.original": "ORİJİNAL",
+  "upload.strip.saving": "tahmini -{size}"
 }
