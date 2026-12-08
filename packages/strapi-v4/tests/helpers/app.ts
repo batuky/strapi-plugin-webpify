@@ -8,7 +8,6 @@
  *   beforeAll(async () => { t = await bootApp({ webpifyConfig: { convertOnUpload: false } }); });
  *   afterAll(() => t.destroy());
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,14 +75,6 @@ export interface TestApp {
   /** Messages logged through `strapi.log.info` since boot (skip reasons show up here). */
   logs: string[];
   destroy(opts?: { keepDb?: boolean }): Promise<void>;
-}
-
-export interface RemotePod {
-  url: string;
-  agent: ReturnType<typeof supertest>;
-  adminToken: string;
-  upload(buffer: Buffer, opts: UploadOptions): Promise<{ status: number; body: any }>;
-  kill(): Promise<void>;
 }
 
 export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
@@ -247,68 +238,4 @@ export async function bootApp(options: BootOptions = {}): Promise<TestApp> {
     },
   };
   return app;
-}
-
-/**
- * Boots a second real Strapi v4 pod in a separate Node child process pointing
- * at the same SQLite database file (Strapi v4 has process-level singletons, so
- * two simultaneous pods must run in separate processes — just like production).
- */
-export async function bootRemotePod(options: Required<Pick<BootOptions, 'databaseFile'>> & BootOptions): Promise<RemotePod> {
-  const workerPath = path.resolve(__dirname, 'pod-worker.cjs');
-  const child = spawn(process.execPath, [workerPath], {
-    env: {
-      ...process.env,
-      DATABASE_FILENAME: options.databaseFile,
-      WEBPIFY_TEST_CONFIG: JSON.stringify(options.webpifyConfig ?? {}),
-      STRAPI_TELEMETRY_DISABLED: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-  const port = await new Promise<number>((resolve, reject) => {
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => reject(new Error(`Remote pod boot timed out.\nstderr: ${err}\nstdout: ${out}`)), 30000);
-    child.stdout.on('data', (chunk: Buffer) => {
-      out += chunk.toString();
-      const match = out.match(/WEBPIFY_POD_READY (\{.*\})/);
-      if (match) {
-        clearTimeout(timer);
-        resolve(JSON.parse(match[1]!).port);
-      }
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      err += chunk.toString();
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Remote pod exited early with code ${code}.\nstderr: ${err}\nstdout: ${out}`));
-    });
-  });
-
-  const url = `http://127.0.0.1:${port}`;
-  const agent = supertest(url);
-  const login = await agent.post('/admin/login').send({ email: ADMIN_EMAIL, password: PASSWORD });
-  const adminToken: string = login.body?.data?.token
-    ? login.body.data.token
-    : (await agent.post('/admin/register-admin').send({ email: ADMIN_EMAIL, password: PASSWORD, firstname: 'Ada', lastname: 'Admin' })).body.data.token;
-
-  return {
-    url,
-    agent,
-    adminToken,
-    async upload(buffer, uploadOpts) {
-      let req = agent.post('/upload').set('Authorization', `Bearer ${adminToken}`);
-      if (uploadOpts.fileInfo) req = req.field('fileInfo', JSON.stringify(uploadOpts.fileInfo));
-      return req.attach('files', buffer, { filename: uploadOpts.filename, contentType: uploadOpts.contentType });
-    },
-    async kill() {
-      if (child.exitCode !== null || child.killed) return;
-      await new Promise<void>((resolve) => {
-        child.once('exit', () => resolve());
-        child.kill('SIGKILL');
-      });
-    },
-  };
 }
