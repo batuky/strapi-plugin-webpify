@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildUrlMap, convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { rewriteTextUsages } from './text-urls';
@@ -51,6 +52,7 @@ export async function migrateFile(
   if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
     return { status: 'skipped', reason: 'paired' };
   }
+  if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
   const result = await convertImage(await readOriginal(strapi, original), {

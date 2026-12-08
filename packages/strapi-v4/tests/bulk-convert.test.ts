@@ -249,4 +249,73 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
       expect((await t.agent.post('/webpify/jobs').send({ fileIds: [o.id] })).status).toBe(401);
     });
   });
+
+  describe('core job module wiring', () => {
+    it('creates a job for one image, waits for completed, asserts a Pair exists, and matches v5 view/control behaviour', async () => {
+      const o = await png('smoke-one.png');
+      const started = await startJob({ fileIds: [o.id] });
+      expect(started.status).toBe(202);
+      expect(started.body.data).toMatchObject({ id: expect.any(Number), counts: expect.any(Object), items: expect.any(Array) });
+      expect(started.body.data).not.toHaveProperty('owner');
+
+      const id = started.body.data.id;
+      let finished: any;
+      for (let i = 0; i < 300; i++) {
+        const res = await t.agent.get(`/webpify/jobs/${id}`).set(auth(t.adminToken));
+        if (['completed', 'cancelled'].includes(res.body.data.status)) {
+          finished = res.body.data;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(finished).toBeTruthy();
+      expect(finished.status).toBe('completed');
+      expect(finished).not.toHaveProperty('owner');
+      expect(finished.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0, pending: 0 });
+
+      const pair = await t.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: o.id } });
+      expect(pair).toBeTruthy();
+      expect(pair.webpId).toBeTypeOf('number');
+
+      // Control on a finished job returns 200 with the unchanged job view; unknown returns 404.
+      const afterCancel = await t.agent.post(`/webpify/jobs/${id}/cancel`).set(auth(t.adminToken));
+      expect(afterCancel.status).toBe(200);
+      expect(afterCancel.body.data).toEqual(finished);
+      const afterPause = await t.agent.post(`/webpify/jobs/${id}/pause`).set(auth(t.adminToken));
+      expect(afterPause.status).toBe(200);
+      expect(afterPause.body.data).toEqual(finished);
+      expect((await t.agent.post('/webpify/jobs/999999/pause').set(auth(t.adminToken))).status).toBe(404);
+    });
+
+    it('records run-time skip reasons (not-candidate and missing) when files change after job creation', async () => {
+      const skipFolder = await t.createFolder('SkipRuntime');
+      const first = await png('rt-first.png');
+      const excluded = await png('rt-excluded.png', skipFolder.id);
+      const deleted = await png('rt-deleted.png');
+
+      (globalThis as any).__webpifyAfterMigrate = async (report: any) => {
+        if (report.pair.originalId === first.id) {
+          await t.agent.put('/webpify/settings').set(auth(t.adminToken)).send({ excludedFolders: ['SkipRuntime'] });
+          await t.strapi.plugin('upload').service('upload').remove(await t.findFile(deleted.id));
+        }
+      };
+
+      try {
+        const job = await runJob({ fileIds: [first.id, excluded.id, deleted.id] });
+        expect(job.counts).toMatchObject({ total: 3, done: 1, skipped: 2, failed: 0, pending: 0 });
+        expect(job.items.find((i: any) => i.fileId === first.id)).toMatchObject({ status: 'done' });
+        expect(job.items.find((i: any) => i.fileId === excluded.id)).toMatchObject({
+          status: 'skipped',
+          reason: 'not-candidate',
+        });
+        expect(job.items.find((i: any) => i.fileId === deleted.id)).toMatchObject({
+          status: 'skipped',
+          reason: 'missing',
+        });
+      } finally {
+        delete (globalThis as any).__webpifyAfterMigrate;
+        await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
+      }
+    });
+  });
 });

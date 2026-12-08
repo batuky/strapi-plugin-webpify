@@ -1,3 +1,5 @@
+import type { BulkConversionJob } from '@strapi-plugin-webpify/core';
+import { createBulkJob } from './bulk';
 import { DEFAULT_SETTINGS, validateSettings } from './settings';
 import { installUploadHook } from './upload-hook';
 import { candidatesController, jobsController, settingsController } from './controllers';
@@ -6,7 +8,6 @@ import { contentTypes, ensurePairUniqueIndex } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
 import { countUsages } from './usage';
-import { startJobPoller, stopJobPoller } from './jobs';
 
 export default {
   config: {
@@ -27,6 +28,7 @@ export default {
     usage: ({ strapi }: { strapi: any }) => ({
       count: (fileId: number) => countUsages(strapi, fileId),
     }),
+    bulk: ({ strapi }: { strapi: any }): BulkConversionJob => createBulkJob(strapi),
   },
   routes: { admin: adminRoutes },
   async register({ strapi }: { strapi: any }) {
@@ -37,9 +39,9 @@ export default {
   async bootstrap({ strapi }: { strapi: any }) {
     await ensurePairUniqueIndex(strapi);
     installUploadHook(strapi);
-    await startJobPoller(strapi);
+    void strapi.plugin('webpify').service('bulk').start();
   },
-  destroy({ strapi }: { strapi: any }) {
-    stopJobPoller(strapi);
+  async destroy({ strapi }: { strapi: any }) {
+    await strapi.plugin('webpify').service('bulk').stop();
   },
 };

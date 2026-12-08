@@ -103,17 +103,16 @@ export async function listCandidates(strapi: any, filters: CandidateFilters, { p
   };
 }
 
-/** Ids of every Aday matching the filters (the "hepsi" selection). */
+/** Ids of every Candidate matching the filters (the "all" selection). */
 export async function candidateIds(strapi: any, filters: CandidateFilters): Promise<number[]> {
   const { q, files } = await candidateQuery(strapi, filters);
   const rows: Array<{ id: number }> = await q.select(`${files}.id`).orderBy(`${files}.id`, 'asc');
   return rows.map((r) => r.id);
 }
 
-/** Of the requested ids, the ones that are Aday right now (order kept). */
-export async function onlyCandidates(strapi: any, ids: number[]): Promise<number[]> {
+/** Whether a single file is currently eligible as a Candidate. */
+export async function isCandidate(strapi: any, fileId: number): Promise<boolean> {
   const { q, files } = await candidateQuery(strapi, {});
-  const rows: Array<{ id: number }> = await q.whereIn(`${files}.id`, ids).select(`${files}.id`);
-  const ok = new Set(rows.map((r) => r.id));
-  return ids.filter((id) => ok.has(id));
+  const row = await q.where(`${files}.id`, fileId).select(`${files}.id`).first();
+  return !!row;
 }
