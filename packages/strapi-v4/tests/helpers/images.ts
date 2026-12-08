@@ -10,6 +10,7 @@ const solid = (width: number, height: number) =>
 /** Compressible PNG (WebP will be smaller). Default size triggers Strapi's thumbnail/small/medium/large. */
 export const makePng = (width = 1200, height = 900) => solid(width, height).png().toBuffer();
 export const makeJpeg = (width = 1200, height = 900) => solid(width, height).jpeg().toBuffer();
+export const makeWebp = (width = 400, height = 300) => solid(width, height).webp().toBuffer();
 
 /** 1px checkerboard PNG: compresses to ~140 bytes as PNG but ~1 kB as WebP. */
 export const makeTinyPng = () => {

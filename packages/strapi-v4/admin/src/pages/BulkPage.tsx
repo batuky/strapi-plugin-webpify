@@ -21,6 +21,7 @@ import {
 } from '@strapi/design-system';
 import { CheckPagePermissions, useFetchClient, useNotification, useRBAC } from '@strapi/helper-plugin';
 import { PERMISSIONS, getTrad } from '../pluginId';
+import PairsView from '../components/PairsView';
 
 interface Candidate {
   id: number;
@@ -44,6 +45,7 @@ const Page = () => {
   const { get, post } = useFetchClient();
   const { allowedActions } = useRBAC({ convert: PERMISSIONS.convert });
 
+  const [tab, setTab] = useState<'candidates' | 'pairs'>('candidates');
   const [type, setType] = useState<string>('');
   const [folder, setFolder] = useState<number | undefined>();
   const [minSize, setMinSize] = useState<number | undefined>();
@@ -106,6 +108,7 @@ const Page = () => {
         title={t('bulk.title')}
         subtitle={t('bulk.subtitle')}
         primaryAction={
+          tab === 'candidates' &&
           allowedActions.canConvert && (
             <Flex gap={2}>
               <Button disabled={running || !selected.size} onClick={() => start({ fileIds: [...selected] })}>
@@ -120,7 +123,26 @@ const Page = () => {
       />
       <ContentLayout>
         <Flex direction="column" alignItems="stretch" gap={4}>
-          <Flex gap={4} alignItems="flex-end">
+          <Flex gap={2}>
+            <Button
+              variant={tab === 'candidates' ? 'default' : 'tertiary'}
+              onClick={() => setTab('candidates')}
+            >
+              {t('bulk.tab.candidates')}
+            </Button>
+            <Button
+              variant={tab === 'pairs' ? 'default' : 'tertiary'}
+              onClick={() => setTab('pairs')}
+            >
+              {t('bulk.tab.pairs')}
+            </Button>
+          </Flex>
+
+          {tab === 'pairs' ? (
+            <PairsView />
+          ) : (
+            <>
+              <Flex gap={4} alignItems="flex-end">
             <SingleSelect label={t('bulk.filter.type')} value={type} onChange={(v: string) => { setType(v); setPage(1); }}>
               <SingleSelectOption value="">{t('bulk.filter.any')}</SingleSelectOption>
               <SingleSelectOption value="png">PNG</SingleSelectOption>
@@ -173,6 +195,8 @@ const Page = () => {
               </Button>
             </Flex>
           </Flex>
+            </>
+          )}
         </Flex>
       </ContentLayout>
     </Main>

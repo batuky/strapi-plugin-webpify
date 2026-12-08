@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS, validateSettings } from './settings';
 import { installUploadHook } from './upload-hook';
 import { candidatesController, jobsController, settingsController } from './controllers';
+import { pairsController } from './pairs-controller';
 import { contentTypes } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
@@ -15,7 +16,12 @@ export default {
     },
   },
   contentTypes,
-  controllers: { settings: settingsController, candidates: candidatesController, jobs: jobsController },
+  controllers: {
+    settings: settingsController,
+    candidates: candidatesController,
+    jobs: jobsController,
+    pairs: pairsController,
+  },
   services: {
     usage: ({ strapi }: { strapi: any }) => ({
       count: (fileId: number) => countUsages(strapi, fileId),

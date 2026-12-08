@@ -12,9 +12,11 @@ module.exports = () => ({
     resolve: path.resolve(__dirname, '../../..'),
     config: {
       ...JSON.parse(process.env.WEBPIFY_TEST_CONFIG || '{}'),
-      // Lets tests observe the afterMigrate hook (functions cannot travel through JSON).
+      // Lets tests observe hooks (functions cannot travel through JSON).
       afterMigrate: (ctx) =>
         globalThis.__webpifyAfterMigrate ? globalThis.__webpifyAfterMigrate(ctx) : undefined,
+      deleteWarning: (pair) =>
+        globalThis.__webpifyDeleteWarning ? globalThis.__webpifyDeleteWarning(pair) : undefined,
     },
   },
 });

@@ -1,4 +1,5 @@
 import { requires } from './permissions';
+import { pairRoutes } from './pairs-routes';
 
 export const adminRoutes = {
   type: 'admin',
@@ -9,5 +10,6 @@ export const adminRoutes = {
     { method: 'GET', path: '/candidates', handler: 'candidates.list', config: requires('read') },
     { method: 'POST', path: '/jobs', handler: 'jobs.create', config: requires('convert') },
     { method: 'GET', path: '/jobs/:id', handler: 'jobs.findOne', config: requires('read') },
+    ...pairRoutes,
   ],
 };

@@ -7,5 +7,5 @@
     "resolveJsonModule": true,
     "paths": { "@strapi-plugin-webpify/core": ["../core/src/index.ts"] }
   },
-  "include": ["server/src/**/*.ts", "admin/src/**/*.ts", "admin/src/**/*.tsx", "tests/**/*.ts", "tsup.config.ts"]
+  "include": ["server/src/**/*.ts", "admin/src/**/*.ts", "admin/src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "tsup.config.ts"]
 }
