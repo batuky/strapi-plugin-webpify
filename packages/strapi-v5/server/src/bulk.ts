@@ -119,6 +119,9 @@ export async function migrateFile(strapi: any, fileId: number, jobId: number | n
     });
   } catch (err) {
     await strapi.plugin('upload').service('upload').remove(webp);
+    if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
+      return { status: 'skipped', reason: 'paired' };
+    }
     throw err;
   }
 

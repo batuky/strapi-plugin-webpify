@@ -234,7 +234,7 @@ function createDbLock(
   knex: Knex,
   lockTable: ResolvedTables['locks'],
   clock: JobClock,
-  opts: { name: string; ownerId: string; ttlMs: number; heartbeatMs: number },
+  opts: { name: string; ownerId: string; ttlMs: number; heartbeatMs: number; onLost?: () => void },
 ): InternalLock {
   let heartbeatHandle: unknown = null;
 
@@ -254,6 +254,12 @@ function createDbLock(
         .update({
           [lockTable.heartbeatAt]: ts,
           [lockTable.expiresAt]: ts + opts.ttlMs,
+        })
+        .then((updated) => {
+          if (updated === 0) {
+            stopHeartbeat();
+            opts.onLost?.();
+          }
         })
         .catch(() => {
           /* DB may be closing during shutdown */
@@ -366,7 +372,11 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
     },
     async saveItem(jobId, item) {
       await knex(tables.jobItems.table)
-        .where({ [tables.jobItems.jobId]: Number(jobId), [tables.jobItems.fileId]: Number(item.id) })
+        .where({
+          [tables.jobItems.jobId]: Number(jobId),
+          [tables.jobItems.fileId]: Number(item.id),
+          [tables.jobItems.status]: 'pending',
+        })
         .update({
           [tables.jobItems.status]: item.status,
           [tables.jobItems.reason]: item.reason ?? null,
@@ -379,6 +389,16 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
           [tables.jobs.status]: state.status,
           [tables.jobs.pauseReason]: state.pauseReason ?? null,
         });
+    },
+    async loadJob(jobId) {
+      const row = (await knex(tables.jobs.table)
+        .where({ [tables.jobs.id]: Number(jobId) })
+        .first()) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const pauseReason = row[tables.jobs.pauseReason];
+      return pauseReason !== null && pauseReason !== undefined
+        ? { status: row[tables.jobs.status] as JobStatus, pauseReason: pauseReason as PauseReason }
+        : { status: row[tables.jobs.status] as JobStatus };
     },
   };
 
@@ -402,34 +422,55 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
       const jobId = Number(jobRow[tables.jobs.id]);
       const settings = await resolveSettings();
       if (stopped) return;
-      const lock = createDbLock(knex, tables.locks, clock, {
-        name: lockName,
-        ownerId,
-        ttlMs: settings.lockTtlMs,
-        heartbeatMs: settings.lockHeartbeatMs,
-      });
-
       let detached = false;
       let keepLockOnDetach = false;
+      let lockLost = false;
+      let runner: JobRunner | null = null;
       const sleepers = new Set<() => void>();
       const abortSleep = () => {
         for (const wake of [...sleepers]) wake();
         sleepers.clear();
       };
 
+      const lock = createDbLock(knex, tables.locks, clock, {
+        name: lockName,
+        ownerId,
+        ttlMs: settings.lockTtlMs,
+        heartbeatMs: settings.lockHeartbeatMs,
+        onLost: () => {
+          lockLost = true;
+          runner?.abort();
+          abortSleep();
+        },
+      });
+
       const guardedStore: JobStore = {
         loadItems: (id) => store.loadItems(id),
+        loadJob: (id) => store.loadJob!(id),
         saveItem: (id, item) => store.saveItem(id, item),
         saveJob: async (id, state) => {
-          if (detached) return;
-          await store.saveJob(id, state);
+          if (detached || lockLost) return;
+          if (state.status === 'cancelled') {
+            await store.saveJob(id, state);
+            return;
+          }
+          await knex(tables.jobs.table)
+            .where({ [tables.jobs.id]: Number(id) })
+            .andWhereNot(tables.jobs.status, 'cancelled')
+            .andWhereNot((qb) =>
+              qb.where(tables.jobs.status, 'paused').andWhere(tables.jobs.pauseReason, 'user'),
+            )
+            .update({
+              [tables.jobs.status]: state.status,
+              [tables.jobs.pauseReason]: state.pauseReason ?? null,
+            });
         },
       };
 
       const guardedLock: JobLock = {
         acquire: () => lock.acquire(),
         release: async () => {
-          if (keepLockOnDetach) {
+          if (keepLockOnDetach || lockLost) {
             lock.stopHeartbeat();
             return;
           }
@@ -437,13 +478,13 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
         },
       };
 
-      const runner = createJobRunner({
+      const activeRunner = createJobRunner({
         jobId: String(jobId),
         store: guardedStore,
         lock: guardedLock,
         clock: {
           sleep: (ms) =>
-            ms <= 0 || detached
+            ms <= 0 || detached || lockLost
               ? Promise.resolve()
               : new Promise<void>((resolve) => {
                   const finish = () => {
@@ -463,9 +504,10 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
         heapResumeRatio: settings.heapResumeRatio,
         heapPollMs: settings.heapPollMs,
       });
+      runner = activeRunner;
 
       let runOutcome: string | undefined;
-      const done = runner
+      const done = activeRunner
         .run()
         .then((res) => {
           runOutcome = res;
@@ -477,7 +519,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
           abortSleep();
           if (active?.jobId === jobId) active = null;
           if (stopped) return;
-          if (runOutcome === 'queued') {
+          if (runOutcome === 'queued' || lockLost) {
             scheduleRetry(settings.lockRetryMs);
           } else {
             triggerDrain();
@@ -486,13 +528,13 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
 
       active = {
         jobId,
-        runner,
+        runner: activeRunner,
         abortSleep,
         detach: (releaseLock) => {
           detached = true;
           keepLockOnDetach = !releaseLock;
           if (!releaseLock) lock.stopHeartbeat();
-          runner.cancel();
+          activeRunner.abort();
           abortSleep();
         },
         done,

@@ -18,6 +18,7 @@ export interface JobStore {
   loadItems(jobId: string): Promise<JobItem[]>;
   saveItem(jobId: string, item: JobItem): Promise<void>;
   saveJob(jobId: string, state: JobState): Promise<void>;
+  loadJob?(jobId: string): Promise<JobState | null>;
 }
 
 /** Cross-instance lock seam. Heartbeat/renewal is the adapter's concern. */
@@ -59,6 +60,7 @@ export interface JobRunner {
   pause(): void;
   resume(): void;
   cancel(): void;
+  abort(): void;
   status(): JobStatus;
 }
 
@@ -79,6 +81,7 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
 
   let status: JobStatus = 'queued';
   let cancelled = false;
+  let aborted = false;
   let userPaused = false;
   let waiters = new Set<() => void>();
 
@@ -88,6 +91,20 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
     current.forEach((w) => w());
   };
   const waitForSignal = () => new Promise<void>((resolve) => waiters.add(resolve));
+
+  const syncExternalState = async (): Promise<void> => {
+    if (aborted || cancelled || !store.loadJob) return;
+    const remote = await store.loadJob(jobId);
+    if (!remote) return;
+    if (remote.status === 'cancelled') {
+      cancelled = true;
+      aborted = true;
+      notify();
+    } else if (!userPaused && remote.status === 'paused' && remote.pauseReason === 'user') {
+      aborted = true;
+      notify();
+    }
+  };
 
   const ratio = () => {
     const { used, limit } = memory.read();
@@ -103,10 +120,12 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
   // Shared so concurrent workers make one paused/running transition.
   let heapGate: Promise<void> | null = null;
   const awaitClearance = async (): Promise<void> => {
-    while (!cancelled) {
+    while (!cancelled && !aborted) {
+      await syncExternalState();
+      if (cancelled || aborted) return;
       if (userPaused) {
         if (status !== 'paused') await setState('paused', 'user');
-        if (userPaused && !cancelled) await waitForSignal();
+        if (userPaused && !cancelled && !aborted) await waitForSignal();
         continue;
       }
       if (ratio() >= heapPauseRatio) {
@@ -115,7 +134,8 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
             await setState('paused', 'heap');
             do {
               await clock.sleep(heapPollMs);
-            } while (!cancelled && !userPaused && ratio() >= heapResumeRatio);
+              await syncExternalState();
+            } while (!cancelled && !aborted && !userPaused && ratio() >= heapResumeRatio);
           })().finally(() => {
             heapGate = null;
           });
@@ -131,13 +151,15 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
   async function run(): Promise<JobStatus> {
     if (!(await lock.acquire())) return 'queued';
     try {
+      await syncExternalState();
+      if (aborted) return status;
       const pending = (await store.loadItems(jobId)).filter((i) => i.status === 'pending');
       await setState('running');
       let next = 0;
       const worker = async () => {
         while (true) {
           await awaitClearance();
-          if (cancelled || next >= pending.length) return;
+          if (cancelled || aborted || next >= pending.length) return;
           const item = pending[next++]!;
           let settled: JobItem;
           try {
@@ -154,11 +176,13 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
             };
           }
           await store.saveItem(jobId, settled);
-          await clock.sleep(delayBetweenFilesMs);
+          if (!cancelled && !aborted) await clock.sleep(delayBetweenFilesMs);
         }
       };
       await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
-      await setState(cancelled ? 'cancelled' : 'completed');
+      if (!aborted) {
+        await setState(cancelled ? 'cancelled' : 'completed');
+      }
       return status;
     } finally {
       await lock.release();
@@ -177,6 +201,10 @@ export function createJobRunner(opts: RunnerOptions): JobRunner {
     },
     cancel() {
       cancelled = true;
+      notify();
+    },
+    abort() {
+      aborted = true;
       notify();
     },
   };

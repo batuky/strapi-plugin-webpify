@@ -42,6 +42,7 @@ async function createTablesFromSchemas(db: Knex): Promise<void> {
             break;
         }
         if (attr.default !== undefined) col.defaultTo(attr.default);
+        if (attr.unique) col.unique();
       }
     });
   }
@@ -109,6 +110,10 @@ class FakeClock implements JobClock {
   }
 
   async flushMicrotasks(turns = 12): Promise<void> {
+    for (let i = 0; i < turns; i++) {
+      await Promise.resolve();
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
     for (let i = 0; i < turns; i++) {
       await Promise.resolve();
     }
@@ -660,5 +665,575 @@ describe('Bulk conversion job module', () => {
     const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
     expect(completed.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
     expect(processed).toEqual([1, 2]);
+  });
+
+  describe('cross-pod coordination', () => {
+    it('cancel from non-owning pod stops running pod within one file and never overwrites cancelled', async () => {
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let continueFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        continueFirst = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          if (fileId === 1) {
+            releaseFirst();
+            await firstGate;
+          }
+          return { status: 'done' };
+        },
+      });
+      const pod2 = makeJob({ ownerId: 'pod-2' });
+
+      const jobId = await pod1.create([1, 2, 3]);
+      await firstStarted;
+
+      // Non-owning pod2 cancels while pod1 is in-flight on item 1.
+      const cancelledView = await pod2.control(jobId, 'cancel');
+      expect(cancelledView?.status).toBe('cancelled');
+
+      // Item 1 finishes; pod1 must NOT process items 2 or 3 and must NOT overwrite cancelled.
+      continueFirst();
+      await clock.flushMicrotasks(40);
+      await clock.advance(100);
+
+      const finalView = (await pod1.view(jobId))!;
+      expect(finalView.status).toBe('cancelled');
+      expect(finalView.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1]);
+      expect(clock.pendingTimers()).toBe(0);
+    });
+
+    it('cancel from non-owning pod on the last file never gets overwritten by completed', async () => {
+      let releaseOnly!: () => void;
+      const onlyStarted = new Promise<void>((resolve) => {
+        releaseOnly = resolve;
+      });
+      let continueOnly!: () => void;
+      const onlyGate = new Promise<void>((resolve) => {
+        continueOnly = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          releaseOnly();
+          await onlyGate;
+          return { status: 'done' };
+        },
+      });
+      const pod2 = makeJob({ ownerId: 'pod-2' });
+
+      const jobId = await pod1.create([1]);
+      await onlyStarted;
+
+      await pod2.control(jobId, 'cancel');
+      continueOnly();
+      await clock.flushMicrotasks(40);
+      await clock.advance(100);
+
+      const finalView = (await pod1.view(jobId))!;
+      expect(finalView.status).toBe('cancelled');
+      expect(finalView.counts).toEqual({ total: 1, pending: 0, done: 1, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1]);
+      expect(clock.pendingTimers()).toBe(0);
+    });
+
+    it('cancel from non-owning pod reaches a heap-paused running pod', async () => {
+      const heap = { used: 80, limit: 100 };
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        memoryProbe: { read: () => heap },
+        settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+      });
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        memoryProbe: { read: () => heap },
+        settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+      });
+
+      const jobId = await pod1.create([1, 2]);
+      await waitForView(pod1, jobId, clock, (v) => v.status === 'paused' && v.pauseReason === 'heap');
+
+      await pod2.control(jobId, 'cancel');
+      await clock.advance(200);
+
+      const finalView = (await pod1.view(jobId))!;
+      expect(finalView.status).toBe('cancelled');
+      expect(finalView.counts).toEqual({ total: 2, pending: 2, done: 0, skipped: 0, failed: 0 });
+      expect(processed).toEqual([]);
+      expect(clock.pendingTimers()).toBe(0);
+    });
+
+    it('pause from non-owning pod pauses owner within one file and resume from owner continues', async () => {
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let continueFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        continueFirst = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          if (fileId === 1) {
+            releaseFirst();
+            await firstGate;
+          }
+          return { status: 'done' };
+        },
+      });
+      const pod2 = makeJob({ ownerId: 'pod-2' });
+
+      const jobId = await pod1.create([1, 2, 3]);
+      await firstStarted;
+
+      const pausedView = await pod2.control(jobId, 'pause');
+      expect(pausedView?.status).toBe('paused');
+      expect(pausedView?.pauseReason).toBe('user');
+
+      continueFirst();
+      await clock.flushMicrotasks(40);
+      await clock.advance(100);
+
+      const midView = (await pod1.view(jobId))!;
+      expect(midView.status).toBe('paused');
+      expect(midView.pauseReason).toBe('user');
+      expect(midView.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1]);
+      expect(clock.pendingTimers()).toBe(0);
+
+      // Resume from original owning pod1 continues and completes.
+      await pod1.control(jobId, 'resume');
+      const completed = await waitForView(pod1, jobId, clock, (v) => v.status === 'completed');
+      expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1, 2, 3]);
+    });
+
+    it('pause from non-owning pod pauses owner within one file and resume from non-owning pod continues', async () => {
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let continueFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        continueFirst = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          if (fileId === 1) {
+            releaseFirst();
+            await firstGate;
+          }
+          return { status: 'done' };
+        },
+      });
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          return { status: 'done' };
+        },
+      });
+
+      const jobId = await pod1.create([1, 2, 3]);
+      await firstStarted;
+
+      await pod2.control(jobId, 'pause');
+      continueFirst();
+      await clock.flushMicrotasks(40);
+      await clock.advance(100);
+
+      const midView = (await pod2.view(jobId))!;
+      expect(midView.status).toBe('paused');
+      expect(midView.pauseReason).toBe('user');
+      expect(processed).toEqual([1]);
+      expect(clock.pendingTimers()).toBe(0);
+
+      // Resume from non-owning pod2 continues and completes.
+      await pod2.control(jobId, 'resume');
+      const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+      expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1, 2, 3]);
+    });
+
+    it('pause from non-owning pod reaches a heap-paused running pod', async () => {
+      const heap = { used: 80, limit: 100 };
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        memoryProbe: { read: () => heap },
+        settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+      });
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        memoryProbe: { read: () => heap },
+        settings: { delayBetweenFilesMs: 0, heapPollMs: 100 },
+      });
+
+      const jobId = await pod1.create([1, 2]);
+      await waitForView(pod1, jobId, clock, (v) => v.status === 'paused' && v.pauseReason === 'heap');
+
+      await pod2.control(jobId, 'pause');
+      await clock.advance(200);
+
+      const pausedView = (await pod1.view(jobId))!;
+      expect(pausedView.status).toBe('paused');
+      expect(pausedView.pauseReason).toBe('user');
+      expect(processed).toEqual([]);
+      expect(clock.pendingTimers()).toBe(0);
+    });
+
+    it('lock expiry causes first pod to stop without a final write while second pod finishes the job', async () => {
+      const pod1Processed: number[] = [];
+      const pod2Processed: number[] = [];
+
+      let pod1StartedItem1!: () => void;
+      const pod1InFlight = new Promise<void>((resolve) => {
+        pod1StartedItem1 = resolve;
+      });
+      let releasePod1!: () => void;
+      const pod1Gate = new Promise<void>((resolve) => {
+        releasePod1 = resolve;
+      });
+
+      let pod2StartedItem1!: () => void;
+      const pod2InFlight = new Promise<void>((resolve) => {
+        pod2StartedItem1 = resolve;
+      });
+      let releasePod2!: () => void;
+      const pod2Gate = new Promise<void>((resolve) => {
+        releasePod2 = resolve;
+      });
+
+      const { clock, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        settings: {
+          delayBetweenFilesMs: 0,
+          lockTtlMs: 1_000,
+          lockHeartbeatMs: 2_500,
+          lockRetryMs: 10_000,
+        },
+        processItem: async (fileId) => {
+          pod1Processed.push(fileId);
+          if (fileId === 1) {
+            pod1StartedItem1();
+            await pod1Gate;
+          }
+          return { status: 'done' };
+        },
+      });
+
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        settings: {
+          delayBetweenFilesMs: 0,
+          lockTtlMs: 30_000,
+          lockHeartbeatMs: 10_000,
+          lockRetryMs: 1_500,
+        },
+        processItem: async (fileId) => {
+          pod2Processed.push(fileId);
+          if (fileId === 1) {
+            pod2StartedItem1();
+            await pod2Gate;
+          }
+          return { status: 'done' };
+        },
+      });
+
+      try {
+        const jobId = await pod1.create([1, 2, 3]);
+        await pod1InFlight;
+
+        // pod2 tries to start while pod1 holds the lock; schedules retry at t+1500ms.
+        await pod2.start();
+        await clock.flushMicrotasks(30);
+
+        // Advance past pod1's TTL (1000ms) to pod2's retry (1500ms); pod2 steals the lock.
+        await clock.advance(1_500);
+        await pod2InFlight;
+
+        // Advance to pod1's heartbeat (2500ms); heartbeat updates 0 rows -> lock lost.
+        await clock.advance(1_000);
+
+        // pod1 finishes its in-flight item 1; must NOT process items 2/3 or write final status.
+        releasePod1();
+        await clock.flushMicrotasks(40);
+        await clock.advance(100);
+
+        expect(pod1Processed).toEqual([1]);
+        const midView = (await pod2.view(jobId))!;
+        expect(midView.status).toBe('running');
+
+        // pod2 finishes its work and completes the job.
+        releasePod2();
+        const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+        expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+        expect(pod2Processed).toEqual([1, 2, 3]);
+      } finally {
+        releasePod1();
+        releasePod2();
+      }
+    });
+
+    it('graceful stop releases the lock so another pod takes over on the next retry before TTL', async () => {
+      let pod1Started!: () => void;
+      const pod1InFlight = new Promise<void>((resolve) => {
+        pod1Started = resolve;
+      });
+      let releasePod1!: () => void;
+      const pod1Gate = new Promise<void>((resolve) => {
+        releasePod1 = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 5_000 },
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          if (fileId === 1) {
+            pod1Started();
+            await pod1Gate;
+          }
+          return { status: 'done' };
+        },
+      });
+
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 5_000 },
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          return { status: 'done' };
+        },
+      });
+
+      const jobId = await pod1.create([1, 2, 3]);
+      await pod1InFlight;
+
+      await pod2.start();
+      await clock.flushMicrotasks();
+
+      const stopping = pod1.stop({ releaseLock: true });
+      releasePod1();
+      await stopping;
+
+      // Job stays running after graceful stop; pod2 has not retried yet.
+      expect((await pod2.view(jobId))?.status).toBe('running');
+      expect((await pod2.view(jobId))?.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+
+      // Takeover happens at lockRetryMs (5s), well before lockTtlMs (30s).
+      await clock.advance(4_999);
+      expect((await pod2.view(jobId))?.counts.pending).toBe(2);
+
+      await clock.advance(1);
+      const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+      expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1, 2, 3]);
+    });
+
+    it('crash simulation (stop({ releaseLock: false })) holds lock until TTL, then another pod takes over on retry', async () => {
+      let pod1Started!: () => void;
+      const pod1InFlight = new Promise<void>((resolve) => {
+        pod1Started = resolve;
+      });
+      let releasePod1!: () => void;
+      const pod1Gate = new Promise<void>((resolve) => {
+        releasePod1 = resolve;
+      });
+
+      const { clock, processed, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 15_000 },
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          if (fileId === 1) {
+            pod1Started();
+            await pod1Gate;
+          }
+          return { status: 'done' };
+        },
+      });
+
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 15_000 },
+        processItem: async (fileId) => {
+          processed.push(fileId);
+          return { status: 'done' };
+        },
+      });
+
+      const jobId = await pod1.create([1, 2, 3]);
+      await pod1InFlight;
+
+      await pod2.start();
+      await clock.flushMicrotasks();
+
+      // Simulate crash: lock is NOT released, heartbeat stops, job stays running.
+      const stopping = pod1.stop({ releaseLock: false });
+      releasePod1();
+      await stopping;
+
+      expect((await pod2.view(jobId))?.status).toBe('running');
+      expect((await pod2.view(jobId))?.counts).toEqual({ total: 3, pending: 2, done: 1, skipped: 0, failed: 0 });
+
+      // First retry at 15s: lock TTL (30s) has not expired yet, so pod2 cannot take over.
+      await clock.advance(15_000);
+      expect((await pod2.view(jobId))?.status).toBe('running');
+      expect((await pod2.view(jobId))?.counts.pending).toBe(2);
+
+      // Still blocked just before TTL expires (29.999s).
+      await clock.advance(14_999);
+      expect((await pod2.view(jobId))?.counts.pending).toBe(2);
+
+      // At 30s (TTL + retry): pod2 acquires the expired lock and finishes remaining items.
+      await clock.advance(1);
+      const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+      expect(completed.counts).toEqual({ total: 3, pending: 0, done: 3, skipped: 0, failed: 0 });
+      expect(processed).toEqual([1, 2, 3]);
+    });
+
+    it('duplicate Original across two pods yields one Pair and skips the second item as paired', async () => {
+      let nextWebpId = 100;
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let continueFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        continueFirst = resolve;
+      });
+
+      let dbRef!: Knex;
+      const convertWithPair = async (fileId: number, jobId: number): Promise<ItemOutcome> => {
+        try {
+          await dbRef('webpify_pairs').insert({
+            original_id: fileId,
+            webp_id: nextWebpId++,
+            job_id: jobId,
+          });
+          return { status: 'done' };
+        } catch {
+          return { status: 'skipped', reason: 'paired' };
+        }
+      };
+
+      const { db, clock, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 500 },
+        processItem: async (fileId, jobId) => {
+          if (fileId === 1 && jobId === 1) {
+            releaseFirst();
+            await firstGate;
+          }
+          return convertWithPair(fileId, jobId);
+        },
+      });
+      dbRef = db;
+
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 500 },
+        processItem: (fileId, jobId) => convertWithPair(fileId, jobId),
+      });
+
+      // Both pods create jobs for Original 1 before either has created a Pair.
+      const job1 = await pod1.create([1]);
+      await firstStarted;
+      const job2 = await pod2.create([1]);
+
+      continueFirst();
+      const view1 = await waitForView(pod1, job1, clock, (v) => v.status === 'completed');
+      const view2 = await waitForView(pod2, job2, clock, (v) => v.status === 'completed');
+
+      expect(view1.items).toEqual([{ fileId: 1, status: 'done' }]);
+      expect(view2.items).toEqual([{ fileId: 1, status: 'skipped', reason: 'paired' }]);
+      const pairs = await db('webpify_pairs').where({ original_id: 1 });
+      expect(pairs).toHaveLength(1);
+    });
+
+    it('concurrent race on the same Original after lock expiry keeps one Pair and does not overwrite done with skipped', async () => {
+      let nextWebpId = 200;
+      let pod1Started!: () => void;
+      const pod1InFlight = new Promise<void>((resolve) => {
+        pod1Started = resolve;
+      });
+      let releasePod1!: () => void;
+      const pod1Gate = new Promise<void>((resolve) => {
+        releasePod1 = resolve;
+      });
+
+      let dbRef!: Knex;
+      const insertPair = async (fileId: number, jobId: number): Promise<ItemOutcome> => {
+        try {
+          await dbRef('webpify_pairs').insert({
+            original_id: fileId,
+            webp_id: nextWebpId++,
+            job_id: jobId,
+          });
+          return { status: 'done' };
+        } catch {
+          return { status: 'skipped', reason: 'paired' };
+        }
+      };
+
+      const { db, clock, job: pod1, makeJob } = await setup({
+        ownerId: 'pod-1',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 1_000, lockHeartbeatMs: 2_500, lockRetryMs: 10_000 },
+        processItem: async (fileId, jobId) => {
+          pod1Started();
+          await pod1Gate;
+          return insertPair(fileId, jobId);
+        },
+      });
+      dbRef = db;
+
+      const pod2 = makeJob({
+        ownerId: 'pod-2',
+        settings: { delayBetweenFilesMs: 0, lockTtlMs: 30_000, lockHeartbeatMs: 10_000, lockRetryMs: 1_500 },
+        processItem: (fileId, jobId) => insertPair(fileId, jobId),
+      });
+
+      try {
+        const jobId = await pod1.create([1]);
+        await pod1InFlight;
+
+        await pod2.start();
+        await clock.flushMicrotasks();
+
+        // Lock expires -> pod2 takes over, inserts the Pair, marks item 1 done, completes job.
+        await clock.advance(1_500);
+        const completed = await waitForView(pod2, jobId, clock, (v) => v.status === 'completed');
+        expect(completed.items).toEqual([{ fileId: 1, status: 'done' }]);
+
+        // Now pod1's delayed in-flight work finishes and hits the unique constraint -> returns skipped 'paired'.
+        // It must NOT overwrite the already-done item in the job.
+        releasePod1();
+        await clock.flushMicrotasks(40);
+        await clock.advance(100);
+
+        const afterPod1 = (await pod2.view(jobId))!;
+        expect(afterPod1.status).toBe('completed');
+        expect(afterPod1.items).toEqual([{ fileId: 1, status: 'done' }]);
+        const pairs = await db('webpify_pairs').where({ original_id: 1 });
+        expect(pairs).toHaveLength(1);
+      } finally {
+        releasePod1();
+      }
+    });
   });
 });
