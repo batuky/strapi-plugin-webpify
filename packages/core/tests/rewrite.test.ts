@@ -39,7 +39,7 @@ describe('rewriteUrls', () => {
       { type: 'image', image: { url: '/uploads/hero.webp', width: 10, ok: true, n: null } },
       { type: 'paragraph', children: [{ type: 'text', text: 'x /uploads/small_hero.webp' }] },
     ]);
-    expect(blocks[0].image.url).toBe('/uploads/hero.png');
+    expect(blocks[0]?.image?.url).toBe('/uploads/hero.png');
   });
 
   it('does not touch URLs that merely have a mapped URL as prefix', () => {

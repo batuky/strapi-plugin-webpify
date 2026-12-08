@@ -41,7 +41,7 @@ export function rewriteUrls<T>(value: T, map: UrlMap): RewriteResult<T> {
 
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') {
-      const out = v.replace(pattern, (m) => map[m]);
+      const out = v.replace(pattern, (m) => map[m] ?? m);
       if (out !== v) changed = true;
       return out;
     }
