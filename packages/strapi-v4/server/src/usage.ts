@@ -1,4 +1,5 @@
 import { FILE_UID } from './content-types';
+import { countTextUsages } from './text-urls';
 
 /**
  * Media-field usages live in one morph join table (`files_related_morphs`; the
@@ -19,6 +20,16 @@ export interface Entry {
 
 const morphTable = (strapi: any): string =>
   strapi.db.metadata.get(FILE_UID).attributes.related.joinTable.name;
+
+/** Counts every Usage of `fileId`: media-field morph rows plus in-text URL occurrences. */
+export async function countUsages(strapi: any, fileId: number): Promise<number> {
+  const table = morphTable(strapi);
+  const [{ count }] = await strapi.db.connection(table).where('file_id', fileId).count({ count: '*' });
+  const media = Number(count);
+  const file = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId } });
+  if (!file) return media;
+  return media + (await countTextUsages(strapi, file));
+}
 
 /** Moves every media-field usage of `fromFileId` to `toFileId`; returns the rows that moved. */
 export async function moveUsages(

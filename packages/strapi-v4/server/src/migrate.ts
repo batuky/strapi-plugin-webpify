@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import { buildUrlMap, convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
+import { rewriteTextUsages } from './text-urls';
 import { moveUsages, resolveEntries, type Entry } from './usage';
 
 export type Direction = 'forward' | 'revert';
@@ -36,7 +37,7 @@ async function readOriginal(strapi: any, file: { url: string }): Promise<Buffer>
 
 /**
  * The per-file unit step of a bulk job (ADR 0003): convert -> WebP copy ->
- * move media-field usages in the database -> save the Pair. If anything after
+ * move media-field usages and rewrite in-text URLs in the database -> save the Pair. If anything after
  * the copy was created fails, the copy is removed again and the usages stay on
  * the Original (the DB part is one transaction).
  */
@@ -83,9 +84,11 @@ export async function migrateFile(
 
   let pair: PairRecord;
   let moved: Awaited<ReturnType<typeof moveUsages>>;
+  let textChanged: Awaited<ReturnType<typeof rewriteTextUsages>>;
   try {
     await strapi.db.transaction(async ({ trx }: { trx: any }) => {
       moved = await moveUsages(strapi, trx, original.id, copy.id);
+      textChanged = await rewriteTextUsages(strapi, trx, buildUrlMap(original, copy));
       pair = await strapi.db.query(PAIR_UID).create({
         data: {
           originalId: original.id,
@@ -104,7 +107,7 @@ export async function migrateFile(
   await notifyMigrated(strapi, {
     pair: pair!,
     direction: 'forward',
-    entries: await resolveEntries(strapi, moved!),
+    entries: await resolveEntries(strapi, [...moved!, ...textChanged!]),
   });
   return { status: 'done' };
 }
