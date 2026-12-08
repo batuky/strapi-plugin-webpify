@@ -1,6 +1,7 @@
 import { createBulkService, type BulkService } from './bulk';
 import { listCandidates, parseFilter, parsePage } from './candidates';
 import { contentTypes } from './content-types';
+import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair } from './pairs';
 import {
   DEFAULT_SETTINGS,
   readSettingsView,
@@ -107,6 +108,43 @@ export default {
         ctx.body = { data: await readSettingsView(strapi) };
       },
     }),
+    pairs: ({ strapi }: { strapi: any }) => ({
+      async list(ctx: any) {
+        ctx.body = await listPairs(strapi, parsePage(ctx.query));
+      },
+      async deleteFile(ctx: any) {
+        const res = await deletePairFile(strapi, Number(ctx.params.id), String(ctx.params.side));
+        if (!res.ok) {
+          ctx.status = res.status;
+          ctx.body = { error: { status: res.status, message: res.message }, data: res.inUse ? { inUse: res.inUse } : undefined };
+          return;
+        }
+        ctx.body = { data: { deletedFileIds: res.deletedFileIds, removedPairIds: res.removedPairIds } };
+      },
+      async deleteSelected(ctx: any) {
+        const fileIds = ctx.request.body?.fileIds;
+        if (!Array.isArray(fileIds) || !fileIds.every((n: unknown) => Number.isInteger(n))) {
+          return ctx.badRequest('Provide fileIds (array of integers)');
+        }
+        const res = await deletePairFiles(strapi, fileIds);
+        if (!res.ok) {
+          ctx.status = res.status;
+          ctx.body = { error: { status: res.status, message: res.message }, data: res.inUse ? { inUse: res.inUse } : undefined };
+          return;
+        }
+        ctx.body = { data: { deletedFileIds: res.deletedFileIds, removedPairIds: res.removedPairIds } };
+      },
+      async revert(ctx: any) {
+        const res = await revertPair(strapi, Number(ctx.params.id));
+        if (!res.ok) return ctx.notFound(res.message);
+        ctx.body = { data: { pairId: res.pairId, originalId: res.originalId, webpId: res.webpId, entries: res.entries } };
+      },
+      async remigrate(ctx: any) {
+        const res = await remigratePair(strapi, Number(ctx.params.id));
+        if (!res.ok) return ctx.notFound(res.message);
+        ctx.body = { data: { pairId: res.pairId, originalId: res.originalId, webpId: res.webpId, entries: res.entries } };
+      },
+    }),
   },
   routes: {
     admin: {
@@ -118,6 +156,11 @@ export default {
         { method: 'POST', path: '/jobs/:id/pause', handler: 'bulk.pauseJob', config: requires('convert') },
         { method: 'POST', path: '/jobs/:id/resume', handler: 'bulk.resumeJob', config: requires('convert') },
         { method: 'POST', path: '/jobs/:id/cancel', handler: 'bulk.cancelJob', config: requires('convert') },
+        { method: 'GET', path: '/pairs', handler: 'pairs.list', config: requires('read') },
+        { method: 'POST', path: '/pairs/delete', handler: 'pairs.deleteSelected', config: requires('convert') },
+        { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('convert') },
+        { method: 'POST', path: '/pairs/:id/revert', handler: 'pairs.revert', config: requires('convert') },
+        { method: 'POST', path: '/pairs/:id/remigrate', handler: 'pairs.remigrate', config: requires('convert') },
         { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
         { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
         { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },

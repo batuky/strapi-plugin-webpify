@@ -55,5 +55,22 @@
   "bulk.col.size": "Boyut",
   "bulk.prev": "Önceki",
   "bulk.next": "Sonraki",
-  "bulk.page": "Sayfa {page} / {pages}"
+  "bulk.page": "Sayfa {page} / {pages}",
+  "bulk.tab.candidates": "Toplu dönüşüm",
+  "bulk.tab.pairs": "Çiftler",
+  "pairs.empty": "Çift bulunamadı.",
+  "pairs.error": "Bir sorun oluştu.",
+  "pairs.col.original": "Orijinal",
+  "pairs.col.webp": "WebP kopyası",
+  "pairs.col.actions": "İşlemler",
+  "pairs.usage": "{count} kullanım",
+  "pairs.stillInUse": "Hâlâ kullanımda",
+  "pairs.remigrate": "Tekrar taşı",
+  "pairs.revert": "Geri al",
+  "pairs.deleteSelected": "Seçilenleri sil ({count})",
+  "pairs.confirm.title": "Seçilen dosyaları sil",
+  "pairs.confirm.body": "Seçilen dosya(lar)ı kalıcı olarak silmek istediğinize emin misiniz?",
+  "pairs.confirm.contentHistoryWarning": "Orijinal silinirse Content History'deki eski sürümlerde bu görsel eksik görünebilir.",
+  "pairs.confirm.cancel": "İptal",
+  "pairs.confirm.delete": "Sil"
 }

@@ -55,5 +55,22 @@
   "bulk.col.size": "Size",
   "bulk.prev": "Previous",
   "bulk.next": "Next",
-  "bulk.page": "Page {page} of {pages}"
+  "bulk.page": "Page {page} of {pages}",
+  "bulk.tab.candidates": "Bulk conversion",
+  "bulk.tab.pairs": "Pairs",
+  "pairs.empty": "No pairs found.",
+  "pairs.error": "Something went wrong.",
+  "pairs.col.original": "Original",
+  "pairs.col.webp": "WebP copy",
+  "pairs.col.actions": "Actions",
+  "pairs.usage": "{count} usages",
+  "pairs.stillInUse": "Still in use",
+  "pairs.remigrate": "Re-migrate",
+  "pairs.revert": "Revert",
+  "pairs.deleteSelected": "Delete selected ({count})",
+  "pairs.confirm.title": "Delete selected files",
+  "pairs.confirm.body": "Are you sure you want to permanently delete the selected file(s)?",
+  "pairs.confirm.contentHistoryWarning": "Older versions in Content History may display a missing image if the Original is deleted.",
+  "pairs.confirm.cancel": "Cancel",
+  "pairs.confirm.delete": "Delete"
 }
