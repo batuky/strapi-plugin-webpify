@@ -1,4 +1,5 @@
 import { PERMISSIONS, PLUGIN_ID, getTrad } from './pluginId';
+import { installUploadModalInAdmin } from './upload-modal/browser';
 import en from './translations/en.json';
 import tr from './translations/tr.json';
 
@@ -16,6 +17,7 @@ export default {
     app.registerPlugin({ id: PLUGIN_ID, name: PLUGIN_ID, isReady: true });
   },
   bootstrap(app: any) {
+    installUploadModalInAdmin();
     app.addSettingsLink('global', {
       id: `${PLUGIN_ID}-settings`,
       intlLabel: { id: getTrad('settings.name'), defaultMessage: 'WebP' },

@@ -17,5 +17,17 @@
   "settings.keepIfLarger.label": "Keep the converted file even if it is larger",
   "settings.keepIfLarger.hint": "When off, the original is kept if WebP would be larger.",
   "settings.on": "On",
-  "settings.off": "Off"
+  "settings.off": "Off",
+  "uploadModal.toggle": "Convert to WebP",
+  "uploadModal.count": "{n}/{total} files",
+  "uploadModal.saving": "est. -{size}",
+  "uploadModal.unsupported": "{n} not supported (GIF/SVG/other)",
+  "uploadModal.badge.webp": "WEBP",
+  "uploadModal.badge.original": "ORIGINAL",
+  "uploadModal.badge.hint": "Click to change",
+  "uploadModal.gear": "Conversion settings",
+  "uploadModal.quality": "Quality: {value}",
+  "uploadModal.remember": "Remember my choice",
+  "uploadModal.remember.hint": "When off, the configured default applies on every upload.",
+  "uploadModal.excluded": "This folder is excluded from conversion, so conversion starts off."
 }

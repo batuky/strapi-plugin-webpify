@@ -17,5 +17,17 @@
   "settings.keepIfLarger.label": "Dönüştürülen dosya daha büyük olsa bile koru",
   "settings.keepIfLarger.hint": "Kapalıyken WebP daha büyük çıkarsa orijinal dosya korunur.",
   "settings.on": "Açık",
-  "settings.off": "Kapalı"
+  "settings.off": "Kapalı",
+  "uploadModal.toggle": "WebP'ye çevir",
+  "uploadModal.count": "{n}/{total} dosya",
+  "uploadModal.saving": "tahmini -{size}",
+  "uploadModal.unsupported": "{n} dosya desteklenmiyor (GIF/SVG/diğer)",
+  "uploadModal.badge.webp": "WEBP",
+  "uploadModal.badge.original": "ORİJİNAL",
+  "uploadModal.badge.hint": "Değiştirmek için tıkla",
+  "uploadModal.gear": "Dönüştürme ayarları",
+  "uploadModal.quality": "Kalite: {value}",
+  "uploadModal.remember": "Seçimimi hatırla",
+  "uploadModal.remember.hint": "Kapatırsan her yüklemede yapılandırma varsayılanı gelir.",
+  "uploadModal.excluded": "Bu klasör dönüştürmeden hariç tutulmuş, bu yüzden dönüştürme kapalı başlar."
 }
