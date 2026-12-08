@@ -40,5 +40,17 @@
   "bulk.status.running": "Çalışıyor",
   "bulk.status.paused": "Duraklatıldı",
   "bulk.status.completed": "Tamamlandı",
-  "bulk.status.cancelled": "İptal edildi"
+  "bulk.status.cancelled": "İptal edildi",
+  "uploadModal.toggle": "WebP'ye çevir",
+  "uploadModal.count": "{n}/{total} dosya",
+  "uploadModal.saving": "tahmini -{size}",
+  "uploadModal.unsupported": "{n} dosya desteklenmiyor (GIF/SVG/diğer)",
+  "uploadModal.badge.webp": "WEBP",
+  "uploadModal.badge.original": "ORİJİNAL",
+  "uploadModal.badge.hint": "Değiştirmek için tıkla",
+  "uploadModal.gear": "Dönüştürme ayarları",
+  "uploadModal.quality": "Kalite: {value}",
+  "uploadModal.remember": "Seçimimi hatırla",
+  "uploadModal.remember.hint": "Kapatırsan her yüklemede yapılandırma varsayılanı gelir.",
+  "uploadModal.excluded": "Bu klasör dönüştürmeden hariç tutulmuş, bu yüzden dönüştürme kapalı başlar."
 }
