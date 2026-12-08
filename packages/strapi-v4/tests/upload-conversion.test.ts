@@ -20,6 +20,7 @@ describe('upload-time conversion (defaults: convertOnUpload on)', () => {
       },
     );
     expect(res.status).toBe(200);
+    expect(res.body[0].webpify).toEqual({ converted: true });
     const file = await t.findFile(res.body[0].id);
 
     expect(file.ext).toBe('.webp');
@@ -57,6 +58,7 @@ describe('upload-time conversion (defaults: convertOnUpload on)', () => {
     expect(file.mime).toBe('image/png');
     expect(file.name).toBe('logo.png');
     expect(await sniffFormat(t.readStored(file.url))).toBe('png');
+    expect(res.body[0].webpify).toEqual({ converted: false, reason: 'disabled-by-request' });
     expect(t.logs.join('\n')).toContain('disabled-by-request');
   });
 
@@ -71,6 +73,7 @@ describe('upload-time conversion (defaults: convertOnUpload on)', () => {
     const res = await t.upload(await makeTinyPng(), { filename: 'dot.png', contentType: 'image/png' });
     const file = await t.findFile(res.body[0].id);
     expect(file.ext).toBe('.png');
+    expect(res.body[0].webpify).toEqual({ converted: false, reason: 'larger' });
     expect(t.logs.join('\n')).toContain('reason: larger');
   });
 
@@ -102,6 +105,21 @@ describe('upload-time conversion (defaults: convertOnUpload on)', () => {
     expect(file.ext).toBe('.png');
     expect(file.mime).toBe('image/png');
     expect(await sniffFormat(t.readStored(file.url))).toBe('png');
+    expect(replaced.body.webpify).toEqual({ converted: false, reason: 'replace' });
     expect(t.logs.join('\n')).toContain('reason: replace');
+  });
+
+  it('ignores malformed fileInfo.webpify.quality and falls back to default quality', async () => {
+    for (const badQuality of [0, 101, Number.NaN, 'bad']) {
+      const res = await t.upload(await makePng(), {
+        filename: `malformed-${String(badQuality)}.png`,
+        contentType: 'image/png',
+        fileInfo: { webpify: { convert: true, quality: badQuality } },
+      });
+      expect(res.status).toBe(200);
+      expect(res.body[0].webpify).toEqual({ converted: true });
+      const file = await t.findFile(res.body[0].id);
+      expect(file.mime).toBe('image/webp');
+    }
   });
 });

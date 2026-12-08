@@ -1,10 +1,13 @@
 import { candidateIds, listCandidates, onlyCandidates, type CandidateFilters } from './candidates';
 import { controlJob, jobView, listJobs, startJob, type JobAction } from './jobs';
-import { getAdminView, resetAdminSettings, saveAdminSettings, validateSettings } from './settings';
+import { getAdminView, getUploadDefaults, resetAdminSettings, saveAdminSettings, validateSettings } from './settings';
 
 export const settingsController = ({ strapi }: { strapi: any }) => ({
   async get(ctx: any) {
     ctx.body = { data: await getAdminView(strapi) };
+  },
+  async uploadDefaults(ctx: any) {
+    ctx.body = { data: await getUploadDefaults(strapi) };
   },
   async update(ctx: any) {
     const body = ctx.request.body;

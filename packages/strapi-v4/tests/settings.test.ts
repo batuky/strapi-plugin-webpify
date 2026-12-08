@@ -79,6 +79,23 @@ describe('settings API', () => {
     const allowed = await t.createLimitedAdmin(['plugin::webpify.settings'], 'settings@example.com');
     expect((await get(allowed)).status).toBe(200);
   });
+
+  it('allows upload-defaults with plugin::upload.read (and no webpify.settings) without exposing ops limits', async () => {
+    const editor = await t.createLimitedAdmin(['plugin::upload.read'], 'editor@example.com');
+    expect((await get(editor)).status).toBe(403);
+    const res = await t.agent.get('/webpify/upload-defaults').set(auth(editor));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      convertOnUpload: false,
+      quality: 60,
+      excludedFolders: [],
+    });
+    expect(Object.keys(res.body.data).sort()).toEqual(['convertOnUpload', 'excludedFolders', 'quality']);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|concurrency/);
+
+    const denied = await t.createLimitedAdmin([], 'noupload@example.com');
+    expect((await t.agent.get('/webpify/upload-defaults').set(auth(denied))).status).toBe(403);
+  });
 });
 
 describe('config validation', () => {

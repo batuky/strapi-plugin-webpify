@@ -9,7 +9,7 @@ Both Strapi major versions are published under the single npm package name `stra
 | Strapi Version | Plugin Major | npm Dist-Tag | Install Command |
 |---|---|---|---|
 | **Strapi v5** (`^5.0.0`) | `2.x` | `latest` | `npm install strapi-plugin-webpify` |
-| **Strapi v4** (`^4.15.0`) | `1.x` | `strapi-v4` | `npm install strapi-plugin-webpify@strapi-v4` |
+| **Strapi v4** (`^4.20.0`) | `1.x` | `strapi-v4` | `npm install strapi-plugin-webpify@strapi-v4` |
 
 ## Installation
 

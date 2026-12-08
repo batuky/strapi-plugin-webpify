@@ -138,7 +138,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const loadContext = async (s: Session) => {
     let settings: Settings | null = null;
     try {
-      settings = (await deps.api.get('/webpify/settings')).data.settings;
+      settings = (await deps.api.get('/webpify/upload-defaults')).data;
     } catch {
       /* unreachable or no permission: do not guess, the server default applies */
       s.unavailable = true;

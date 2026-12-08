@@ -48,7 +48,7 @@ describe('Single npm name, dual major packaging (ADR-0001)', () => {
     const manifest = buildPublishManifest(raw, 'v4');
     expect(manifest.version).toMatch(/^1\.\d+\.\d+/);
     expect(manifest.publishConfig).toEqual({ access: 'public', tag: 'strapi-v4' });
-    expect(manifest.peerDependencies['@strapi/strapi']).toBe('^4.15.0');
+    expect(manifest.peerDependencies['@strapi/strapi']).toBe('^4.20.0');
   });
 
   it('maps 2.x to the latest dist-tag with a Strapi v5 peer', () => {

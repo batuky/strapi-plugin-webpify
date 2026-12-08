@@ -14,9 +14,18 @@ export interface UploadDefaults {
   excludedFolders: string[];
 }
 
+export interface FolderInfo {
+  id?: number | string;
+  pathId?: number | string;
+  name?: string;
+  path?: string;
+  parent?: FolderInfo | null;
+}
+
 export interface UploadModalOptions {
   locale: string;
   loadDefaults: () => Promise<UploadDefaults>;
+  loadFolder?: (id: string) => Promise<FolderInfo | null>;
 }
 
 export interface UploadModalHandle {
@@ -42,6 +51,7 @@ interface Session {
   quality: number;
   remember: boolean;
   choices: Map<File, boolean>;
+  touched: boolean;
 }
 
 const readPrefs = (): Prefs | undefined => {
@@ -67,13 +77,32 @@ const writePrefs = (s: Session) => {
 const stem = (name: string) => name.replace(/\.[^./\\]+$/, '');
 const isSupported = (f: File) => SUPPORTED.includes(f.type);
 
-function currentFolderExcluded(defaults: UploadDefaults): boolean {
+function folderIdFromUrl(): string | null {
   try {
-    const folder = new URLSearchParams(window.location.search).get('folder');
-    return !!folder && defaults.excludedFolders.map(String).includes(folder);
+    return new URLSearchParams(window.location.search).get('folder');
   } catch {
-    return false;
+    return null;
   }
+}
+
+function folderMatchesExcluded(
+  folderId: string,
+  folder: FolderInfo | null | undefined,
+  excludedFolders: string[],
+): boolean {
+  const excluded = excludedFolders.map(String);
+  if (excluded.includes(folderId)) return true;
+  if (!folder) return false;
+  const segments = String(folder.path ?? `/${folderId}`).split('/').filter(Boolean);
+  if (segments.some((s) => excluded.includes(s))) return true;
+  let cur: FolderInfo | null | undefined = folder;
+  while (cur) {
+    if (cur.id !== undefined && excluded.includes(String(cur.id))) return true;
+    if (cur.pathId !== undefined && excluded.includes(String(cur.pathId))) return true;
+    if (cur.name !== undefined && excluded.includes(String(cur.name))) return true;
+    cur = cur.parent;
+  }
+  return false;
 }
 
 export function attachUploadModal(options: UploadModalOptions): UploadModalHandle {
@@ -159,6 +188,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
 
   const setAll = (value: boolean) => {
     if (!session) return;
+    session.touched = true;
     for (const f of session.choices.keys()) session.choices.set(f, value);
     session.convert = value;
     writePrefs(session);
@@ -268,6 +298,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         e.stopPropagation();
         const f = cardFiles.get(card);
         if (!session || !f) return;
+        session.touched = true;
         session.choices.set(f, !session.choices.get(f));
         scan();
       });
@@ -304,13 +335,31 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       }
       if (!session) {
         const prefs = readPrefs();
-        session = {
-          convert: prefs ? prefs.convert : defaults.convertOnUpload,
+        const folderId = folderIdFromUrl();
+        const excludedNow = !!folderId && defaults.excludedFolders.map(String).includes(folderId);
+        const s: Session = {
+          convert: excludedNow ? false : prefs ? prefs.convert : defaults.convertOnUpload,
           quality: prefs ? prefs.quality : defaults.quality,
           remember: !!prefs,
           choices: new Map(),
+          touched: false,
         };
-        if (currentFolderExcluded(defaults)) session.convert = false;
+        session = s;
+        if (folderId && !excludedNow && defaults.excludedFolders.length && options.loadFolder) {
+          options
+            .loadFolder(folderId)
+            .then((folder) => {
+              if (disposed || session !== s || s.touched) return;
+              if (folderMatchesExcluded(folderId, folder, defaults!.excludedFolders)) {
+                s.convert = false;
+                for (const f of s.choices.keys()) s.choices.set(f, false);
+                schedule();
+              }
+            })
+            .catch(() => {
+              /* ignore folder lookup errors */
+            });
+        }
       }
       for (const card of cards) {
         const file = fileForCard(card);

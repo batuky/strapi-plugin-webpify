@@ -12,7 +12,7 @@ import {
   type JobRunner,
   type JobStore,
 } from '@strapi-plugin-webpify/core';
-import { allCandidateIds, candidateWhere, FILE_UID, PAIR_UID, type CandidateFilter } from './candidates';
+import { allCandidateIds, FILE_UID, isCandidate, PAIR_UID, type CandidateFilter } from './candidates';
 import { createDbJobLock, type DbJobLock } from './lock';
 import { resolveSettings } from './settings';
 import { rewriteTextUrls } from './text-urls';
@@ -70,7 +70,8 @@ async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promi
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'webpify-'));
   try {
     const name = withExt(original.name, '.webp');
-    const filepath = path.join(dir, name);
+    const safeTmpName = path.basename(name).replace(/[\\/]/g, '_') || 'image.webp';
+    const filepath = path.join(dir, safeTmpName);
     await fs.promises.writeFile(filepath, buffer);
     const [created] = await strapi.plugin('upload').service('upload').upload({
       data: {
@@ -81,11 +82,14 @@ async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promi
           folder: original.folder?.id ?? null,
         },
       },
-      files: { filepath, originalFilename: name, mimetype: 'image/webp', size: buffer.length },
+      files: { filepath, originalFilename: safeTmpName, mimetype: 'image/webp', size: buffer.length },
     });
     // Everything the upload pipeline does not take from fileInfo is copied as-is.
-    if (original.focalPoint) {
-      await strapi.db.query(FILE_UID).update({ where: { id: created.id }, data: { focalPoint: original.focalPoint } });
+    const extra: Record<string, unknown> = {};
+    if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
+    if (original.locale !== undefined && original.locale !== null) extra.locale = original.locale;
+    if (Object.keys(extra).length) {
+      await strapi.db.query(FILE_UID).update({ where: { id: created.id }, data: extra });
     }
     return created;
   } finally {
@@ -116,16 +120,13 @@ export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutc
   if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
     return { status: 'skipped', reason: 'paired' };
   }
-  const where = { $and: [await candidateWhere(strapi), { id: fileId }] };
-  if (!(await strapi.db.query(FILE_UID).count({ where }))) return { status: 'skipped', reason: 'not-candidate' };
+  if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
   const result = await convertImage(await readOriginal(strapi, original), {
     mime: original.mime,
     quality: settings.quality,
     keepIfLarger: settings.keepIfLarger,
-    maxSyncMB: settings.maxSyncMB,
-    maxSyncMegapixels: settings.maxSyncMegapixels,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 
@@ -160,6 +161,7 @@ export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutc
 export interface BulkService {
   readonly ownerId: string;
   start(request: JobRequest): Promise<number>;
+  list(limit?: number): Promise<any[]>;
   view(jobId: number): Promise<any | null>;
   pause(jobId: number): Promise<any | null>;
   resume(jobId: number): Promise<any | null>;
@@ -366,6 +368,11 @@ export function createBulkService(strapi: any, opts: { ownerId?: string } = {}):
       }
       void drain();
       return job.id;
+    },
+    async list(limit = 10) {
+      const rows = await strapi.db.query(JOB_UID).findMany({ orderBy: { id: 'desc' }, limit });
+      const views = await Promise.all(rows.map((r: any) => view(r.id)));
+      return views.filter((v): v is NonNullable<typeof v> => v !== null);
     },
     view,
     async pause(jobId) {

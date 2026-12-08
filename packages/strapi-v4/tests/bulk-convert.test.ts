@@ -9,7 +9,7 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
   let t: TestApp;
   let n = 0;
   beforeAll(async () => {
-    t = await bootApp({ webpifyConfig: { convertOnUpload: false, jobDelayMs: 0 } });
+    t = await bootApp({ webpifyConfig: { convertOnUpload: false, delayBetweenFilesMs: 0 } });
   });
   afterAll(() => t.destroy());
 
@@ -67,6 +67,8 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
       const skip = await t.createFolder('Skip');
       const skipSub = await t.createFolder('SkipSub', skip.id);
       const a = await png('root-a.png');
+      const nullPath = await png('null-path.png');
+      await t.strapi.db.connection('files').where('id', nullPath.id).update({ folder_path: null });
       const b = await png('photos-b.png', photos.id);
       await png('skip-c.png', skip.id);
       await png('skipsub-d.png', skipSub.id);
@@ -81,7 +83,7 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
       const all = await candidates({ pageSize: 100 });
       expect(all.status).toBe(200);
       const names = all.body.data.map((f: any) => f.name);
-      expect(names).toEqual(expect.arrayContaining(['root-a.png', 'photos-b.png', 'j.jpeg']));
+      expect(names).toEqual(expect.arrayContaining(['root-a.png', 'null-path.png', 'photos-b.png', 'j.jpeg']));
       expect(names).not.toContain('skip-c.png');
       expect(names).not.toContain('skipsub-d.png');
       expect(names).not.toContain('g.gif');

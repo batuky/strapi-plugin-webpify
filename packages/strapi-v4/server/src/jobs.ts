@@ -134,13 +134,6 @@ async function runJob(strapi: any, jobId: number): Promise<void> {
   if (rt.shuttingDown) return;
 
   const settings = await resolveSettings(strapi);
-  const rawConfig = strapi.config.get('plugin.webpify', {}) ?? {};
-  const delayBetweenFilesMs =
-    rawConfig.delayBetweenFilesMs !== undefined
-      ? settings.delayBetweenFilesMs
-      : rawConfig.jobDelayMs !== undefined
-        ? Number(rawConfig.jobDelayMs)
-        : settings.delayBetweenFilesMs;
 
   const lock = createDbLock(strapi, {
     owner: rt.owner,
@@ -165,7 +158,7 @@ async function runJob(strapi: any, jobId: number): Promise<void> {
     },
     memory: createMemoryProbe(strapi),
     concurrency: settings.concurrency,
-    delayBetweenFilesMs,
+    delayBetweenFilesMs: settings.delayBetweenFilesMs,
     heapPauseRatio: settings.heapPauseRatio,
     heapResumeRatio: settings.heapResumeRatio,
     heapPollMs: settings.heapPollMs,
@@ -202,13 +195,11 @@ async function pollOnce(strapi: any): Promise<void> {
     while (!rt.shuttingDown) {
       const next = await findNextRunnableJob(strapi);
       if (!next) break;
-      const before = Date.now();
       await runJob(strapi, next.id);
       // If we failed to acquire the lock (another pod owns it), wait for the next poll tick.
       const after = await strapi.db.query(JOB_UID).findOne({ where: { id: next.id } });
       if (!after || !FINAL_STATUSES.has(after.status)) {
         // Either lock wasn't acquired or we are shutting down; don't spin tightly.
-        if (Date.now() - before < 50) break;
         break;
       }
     }

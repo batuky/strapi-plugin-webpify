@@ -175,5 +175,27 @@ describe('bulk conversion job', () => {
     expect((await convertOnly.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(403);
     const reader = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
     expect((await reader.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(200);
+    expect((await reader.get('/webpify/jobs')).status).toBe(200);
+    expect((await convertOnly.get('/webpify/jobs')).status).toBe(403);
+  });
+
+  it('does not enforce sync upload thresholds (maxSyncMB / maxSyncMegapixels) during bulk conversion and sanitizes filenames', async () => {
+    const big = await upload('sync-over-limit.png', await makePng(256, 256), 'image/png');
+    await app.strapi.db.query('plugin::upload.file').update({
+      where: { id: big.id },
+      data: { name: '../../traversal.png' },
+    });
+    const prevMB = app.strapi.config.get('plugin::webpify.maxSyncMB');
+    const prevMP = app.strapi.config.get('plugin::webpify.maxSyncMegapixels');
+    app.strapi.config.set('plugin::webpify.maxSyncMB', 0.0001);
+    app.strapi.config.set('plugin::webpify.maxSyncMegapixels', 0.0001);
+    try {
+      const job = await runJob({ fileIds: [big.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+      expect(await webpOf(big)).not.toBeNull();
+    } finally {
+      app.strapi.config.set('plugin::webpify.maxSyncMB', prevMB);
+      app.strapi.config.set('plugin::webpify.maxSyncMegapixels', prevMP);
+    }
   });
 });

@@ -9,8 +9,8 @@ import {
   recordXhr,
   renderPendingModal,
   sentFileInfo,
-  settingsResponse,
   stubObjectUrls,
+  uploadDefaultsResponse,
   uploadRequest,
 } from './helpers';
 
@@ -19,7 +19,7 @@ const win = window as Window & typeof globalThis;
 let uninstall: () => void;
 let sent: ReturnType<typeof recordXhr>;
 
-const install = (routes: Record<string, unknown> = { '/webpify/settings': settingsResponse() }, extra: object = {}) => {
+const install = (routes: Record<string, unknown> = { '/webpify/upload-defaults': uploadDefaultsResponse() }, extra: object = {}) => {
   uninstall?.();
   uninstall = installUploadModal({ win, api: fakeApi(routes), getLocale: () => 'en', ...extra });
 };
@@ -74,7 +74,7 @@ describe('remembered choice', () => {
 
 describe('excluded folders and configured default', () => {
   const folderRoutes = (excludedFolders: Array<number | string>) => ({
-    '/webpify/settings': settingsResponse({ excludedFolders }),
+    '/webpify/upload-defaults': uploadDefaultsResponse({ excludedFolders }),
     '/upload/folders/5': { data: { id: 5, name: 'Email templates', path: '/2/5' } },
   });
 
@@ -109,7 +109,7 @@ describe('excluded folders and configured default', () => {
   });
 
   it('follows convertOnUpload=false from the settings', async () => {
-    install({ '/webpify/settings': settingsResponse({ convertOnUpload: false }) });
+    install({ '/webpify/upload-defaults': uploadDefaultsResponse({ convertOnUpload: false }) });
     const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
     renderPendingModal(win.document, [a]);
     await flush();
@@ -163,11 +163,11 @@ describe('graceful degradation', () => {
 
     uploadRequest(win, a.file);
     expect(sentFileInfo(sent[0]).webpify).toBeUndefined();
-    release(settingsResponse());
+    release(uploadDefaultsResponse());
   });
 
   it('leaves fileInfo untouched and hides the strip and badges when the settings call fails (e.g. no permission)', async () => {
-    install({ '/webpify/settings': new Error('403') });
+    install({ '/webpify/upload-defaults': new Error('403') });
     const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
     renderPendingModal(win.document, [a]);
     await flush();

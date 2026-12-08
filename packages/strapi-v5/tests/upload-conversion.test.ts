@@ -45,4 +45,18 @@ describe('upload-time conversion (defaults)', () => {
     expect(file.mime).toBe('image/webp');
     expect((await imageInfo(app.readUpload(file.url))).format).toBe('webp');
   });
+
+  it('ignores malformed fileInfo.webpify.quality and falls back to default quality', async () => {
+    for (const badQuality of [0, 101, Number.NaN, 'bad']) {
+      const res = await app.admin.upload({
+        buffer: await makePng(200, 200),
+        filename: `malformed-${String(badQuality)}.png`,
+        contentType: 'image/png',
+        fileInfo: { webpify: { convert: true, quality: badQuality } },
+      });
+      expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+      expect(res.body[0].mime).toBe('image/webp');
+      expect(res.body[0].webpify).toEqual({ status: 'converted' });
+    }
+  });
 });

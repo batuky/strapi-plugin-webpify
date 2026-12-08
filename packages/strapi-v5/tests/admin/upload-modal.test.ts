@@ -140,6 +140,41 @@ describe('upload modal (v5 legacy)', () => {
     expect(infos(upload(files))[0].webpify).toEqual({ convert: true, quality: 80 });
   });
 
+  it('resolves excluded folder by name and ancestor path via loadFolder', async () => {
+    window.history.replaceState({}, '', '/?folder=15');
+    const files = [png('a.png')];
+    handle = attachUploadModal({
+      locale: 'en',
+      loadDefaults: async () => ({ ...DEFAULTS, excludedFolders: ['Private'] }),
+      loadFolder: async (id) => ({
+        id: Number(id),
+        name: 'Child',
+        path: '/12/15',
+        parent: { id: 12, name: 'Private', path: '/12' },
+      }),
+    });
+    await tick();
+    await openLegacyModal(files);
+    await tick();
+    expect(stripToggle().getAttribute('aria-checked')).toBe('false');
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: false });
+  });
+
+  it('resolves excluded subfolder by ancestor id in path via loadFolder', async () => {
+    window.history.replaceState({}, '', '/?folder=15');
+    const files = [png('a.png')];
+    handle = attachUploadModal({
+      locale: 'en',
+      loadDefaults: async () => ({ ...DEFAULTS, excludedFolders: ['12'] }),
+      loadFolder: async (id) => ({ id: Number(id), name: 'Child', path: '/12/15' }),
+    });
+    await tick();
+    await openLegacyModal(files);
+    await tick();
+    expect(stripToggle().getAttribute('aria-checked')).toBe('false');
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: false });
+  });
+
   it('shows the strip and badges in Turkish', async () => {
     handle = attachUploadModal({ locale: 'tr', loadDefaults: async () => DEFAULTS });
     await tick();

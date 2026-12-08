@@ -1,7 +1,7 @@
 import { Images } from '@strapi/icons';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
-import { attachUploadModal, type UploadDefaults } from './upload-modal/attach';
+import { attachUploadModal, type FolderInfo, type UploadDefaults } from './upload-modal/attach';
 
 const adminLocale = (): string => {
   try {
@@ -13,13 +13,19 @@ const adminLocale = (): string => {
 
 async function loadDefaults(): Promise<UploadDefaults> {
   const { getFetchClient } = await import('@strapi/strapi/admin');
-  const res: any = await getFetchClient().get(`/${PLUGIN_ID}/settings`);
-  const s = res.data.data.settings;
+  const res: any = await getFetchClient().get(`/${PLUGIN_ID}/upload-defaults`);
+  const s = res.data.data;
   return {
     convertOnUpload: !!s.convertOnUpload,
     quality: Number(s.quality),
     excludedFolders: (s.excludedFolders ?? []).map(String),
   };
+}
+
+async function loadFolder(id: string): Promise<FolderInfo | null> {
+  const { getFetchClient } = await import('@strapi/strapi/admin');
+  const res: any = await getFetchClient().get(`/upload/folders/${encodeURIComponent(id)}`);
+  return res?.data?.data ?? null;
 }
 
 export default {
@@ -43,7 +49,7 @@ export default {
   bootstrap() {
     // Variant A strip/badges in the legacy upload modal; the new Media Library gets no UI (ADR 0004).
     try {
-      if (typeof document !== 'undefined') attachUploadModal({ locale: adminLocale(), loadDefaults });
+      if (typeof document !== 'undefined') attachUploadModal({ locale: adminLocale(), loadDefaults, loadFolder });
     } catch {
       /* the plugin must never break the admin */
     }

@@ -142,4 +142,27 @@ describe('BulkConversion', () => {
     await waitFor(() => expect(api.cancel).toHaveBeenCalledWith(7));
     await waitFor(() => expect(screen.getByText(/cancelled:/i)).toBeTruthy());
   });
+
+  it('loads and follows an active job on mount (reload resilience)', async () => {
+    const runningJob = {
+      id: 11,
+      status: 'running',
+      counts: { total: 2, pending: 1, done: 1, skipped: 0, failed: 0 },
+      items: [],
+    };
+    const completedJob = {
+      id: 11,
+      status: 'completed',
+      counts: { total: 2, pending: 0, done: 2, skipped: 0, failed: 0 },
+      items: [],
+    };
+    const api = makeApi({
+      jobs: vi.fn().mockResolvedValue([runningJob]),
+      job: vi.fn().mockResolvedValue(completedJob),
+    });
+
+    renderBulk(api);
+    await waitFor(() => expect(api.jobs).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/completed: 2 converted/i)).toBeTruthy());
+  });
 });

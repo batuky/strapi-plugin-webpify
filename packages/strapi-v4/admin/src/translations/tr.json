@@ -9,7 +9,7 @@
   "settings.error": "Bir şeyler ters gitti.",
   "settings.overridden": "Bu değerler eklenti yapılandırmasını eziyor.",
   "settings.convertOnUpload.label": "Yüklemeleri WebP'ye dönüştür",
-  "settings.convertOnUpload.hint": "PNG ve JPEG yüklemeleri, yükleme sırasında vazgeçilmediği sürece otomatik dönüştürülür.",
+  "settings.convertOnUpload.hint": "Yükleyen kişi dosya başına seçim yapmadığında geçerlidir.",
   "settings.quality.label": "Kalite",
   "settings.quality.hint": "1 ile 100 arasında WebP kalitesi.",
   "settings.excludedFolders.label": "Hariç tutulan klasörler",

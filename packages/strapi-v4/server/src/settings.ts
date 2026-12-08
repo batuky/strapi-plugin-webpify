@@ -10,8 +10,6 @@ export interface WebpifySettings {
   concurrency: number;
   /** Pause between files of a bulk job (ms); keeps the server responsive. */
   delayBetweenFilesMs: number;
-  /** Legacy alias for delayBetweenFilesMs (optional). */
-  jobDelayMs?: number;
   /** Heap usage ratio (used / limit) at which a bulk job pauses. */
   heapPauseRatio: number;
   /** Heap usage ratio below which a heap-paused bulk job resumes. */
@@ -91,11 +89,9 @@ export function validateSettings(input: Record<string, unknown>): string[] {
   if (c !== undefined && !(typeof c === 'number' && Number.isInteger(c) && c >= 1)) {
     errors.push('concurrency must be a positive integer');
   }
-  for (const k of ['delayBetweenFilesMs', 'jobDelayMs']) {
-    const v = input[k];
-    if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
-      errors.push(`${k} must be a non-negative number`);
-    }
+  const delay = input.delayBetweenFilesMs;
+  if (delay !== undefined && !(typeof delay === 'number' && Number.isFinite(delay) && delay >= 0)) {
+    errors.push('delayBetweenFilesMs must be a non-negative number');
   }
   for (const k of ['heapPauseRatio', 'heapResumeRatio']) {
     const v = input[k];
@@ -132,6 +128,16 @@ export async function getAdminView(strapi: any) {
     settings: pickAdmin(await resolveSettings(strapi)),
     defaults: pickAdmin(config),
     overridden: !!stored && STORE_OVERRIDABLE.some((k) => stored[k] !== undefined),
+  };
+}
+
+/** Minimal defaults read by the upload modal (never exposes ops limits). */
+export async function getUploadDefaults(strapi: any) {
+  const s = await resolveSettings(strapi);
+  return {
+    convertOnUpload: s.convertOnUpload,
+    quality: s.quality,
+    excludedFolders: s.excludedFolders,
   };
 }
 

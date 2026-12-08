@@ -112,6 +112,16 @@ export async function readSettingsView(strapi: any) {
   };
 }
 
+/** Minimal defaults read by the upload modal (never exposes ops limits). */
+export async function readUploadDefaults(strapi: any) {
+  const effective = await resolveSettings(strapi);
+  return {
+    convertOnUpload: effective.convertOnUpload,
+    quality: effective.quality,
+    excludedFolders: effective.excludedFolders,
+  };
+}
+
 export async function saveSettings(strapi: any, patch: Record<string, unknown>) {
   const stored = (await storeHandle(strapi).get()) ?? {};
   const next: Record<string, unknown> = { ...stored };

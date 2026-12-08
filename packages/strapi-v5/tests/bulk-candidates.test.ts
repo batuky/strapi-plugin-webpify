@@ -51,4 +51,22 @@ describe('bulk conversion candidates', () => {
     const read = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
     expect((await read.get('/webpify/candidates')).status).toBe(200);
   });
+
+  it('includes image/jpg candidates and matches them under jpg/jpeg mime filter', async () => {
+    const uploaded = await app.admin.upload({
+      buffer: await makeJpeg(64, 64),
+      filename: 'legacy-mime.jpg',
+      contentType: 'image/jpeg',
+    });
+    const id = uploaded.body[0].id;
+    await app.strapi.db.query('plugin::upload.file').update({ where: { id }, data: { mime: 'image/jpg' } });
+    try {
+      const all = await app.admin.get('/webpify/candidates?pageSize=100');
+      expect(names(all)).toContain('legacy-mime.jpg');
+      const filtered = await app.admin.get('/webpify/candidates?mime=jpg&pageSize=100');
+      expect(names(filtered)).toContain('legacy-mime.jpg');
+    } finally {
+      await app.strapi.db.query('plugin::upload.file').delete({ where: { id } });
+    }
+  });
 });

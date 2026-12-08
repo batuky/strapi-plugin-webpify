@@ -45,6 +45,23 @@ describe('settings page API', () => {
     expect((await allowed.get(URL_)).status).toBe(200);
   });
 
+  it('allows upload-defaults with plugin::upload.read (and no webpify.settings) without exposing ops limits', async () => {
+    const editor = await app.createAdminClient([{ action: 'plugin::upload.read' }]);
+    expect((await editor.get(URL_)).status).toBe(403);
+    const res = await editor.get('/webpify/upload-defaults');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      convertOnUpload: true,
+      quality: 60,
+      excludedFolders: [],
+    });
+    expect(Object.keys(res.body.data).sort()).toEqual(['convertOnUpload', 'excludedFolders', 'quality']);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|heapPause|concurrency/);
+
+    const denied = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
+    expect((await denied.get('/webpify/upload-defaults')).status).toBe(403);
+  });
+
   it('saved values override config for later uploads, and reset brings config back', async () => {
     await app.admin.upload(await png('before.png'));
     const sizeAtConfigQuality = (await lastFile()).size;

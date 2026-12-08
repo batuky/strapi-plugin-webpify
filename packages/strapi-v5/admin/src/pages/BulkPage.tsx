@@ -21,6 +21,9 @@ export function BulkPage() {
         for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') params.set(k, String(v));
         return (await get(`${BASE}/candidates?${params}`)).data;
       },
+      async jobs() {
+        return (await get(`${BASE}/jobs`)).data.data;
+      },
       async start(body) {
         return (await post(`${BASE}/jobs`, body)).data.data;
       },

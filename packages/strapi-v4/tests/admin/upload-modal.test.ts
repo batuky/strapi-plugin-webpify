@@ -9,8 +9,8 @@ import {
   recordXhr,
   renderPendingModal,
   sentFileInfo,
-  settingsResponse,
   stubObjectUrls,
+  uploadDefaultsResponse,
   uploadRequest,
 } from './helpers';
 
@@ -19,7 +19,7 @@ const win = window as Window & typeof globalThis;
 let uninstall: () => void;
 let sent: ReturnType<typeof recordXhr>;
 
-const install = (routes: Record<string, unknown> = { '/webpify/settings': settingsResponse() }, extra: object = {}) => {
+const install = (routes: Record<string, unknown> = { '/webpify/upload-defaults': uploadDefaultsResponse() }, extra: object = {}) => {
   uninstall = installUploadModal({ win, api: fakeApi(routes), getLocale: () => 'en', ...extra });
 };
 

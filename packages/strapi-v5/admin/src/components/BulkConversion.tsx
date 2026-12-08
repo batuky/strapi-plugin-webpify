@@ -33,6 +33,7 @@ export interface BulkApi {
     data: Candidate[];
     meta: { pagination: { page: number; pageCount: number; total: number } };
   }>;
+  jobs?(): Promise<JobView[]>;
   start(body: { fileIds?: number[]; all?: boolean; filter?: Omit<CandidateQuery, 'page' | 'pageSize'> }): Promise<JobView>;
   job(id: number): Promise<JobView>;
   pause(id: number): Promise<JobView>;
@@ -85,6 +86,27 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   }, [load]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    if (!api.jobs) return;
+    let active = true;
+    (async () => {
+      try {
+        const list = await api.jobs!();
+        const latest = list?.[0];
+        if (active && latest && latest.status !== 'completed' && latest.status !== 'cancelled') {
+          setJob(latest);
+          follow(latest.id, false);
+        }
+      } catch {
+        // Ignore if jobs endpoint is unavailable on mount.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
 
   const follow = (id: number, immediate = true) => {
     clearTimeout(timer.current);

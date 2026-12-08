@@ -5,6 +5,7 @@ import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair }
 import {
   DEFAULT_SETTINGS,
   readSettingsView,
+  readUploadDefaults,
   resetSettings,
   saveSettings,
   validateSettings,
@@ -70,6 +71,9 @@ export default {
           ctx.status = 202;
           ctx.body = { data: await bulk().view(id) };
         },
+        async listJobs(ctx: any) {
+          ctx.body = { data: await bulk().list() };
+        },
         async getJob(ctx: any) {
           const job = await bulk().view(Number(ctx.params.id));
           if (!job) return ctx.notFound('Job not found');
@@ -93,6 +97,9 @@ export default {
       };
     },
     settings: ({ strapi }: { strapi: any }) => ({
+      async uploadDefaults(ctx: any) {
+        ctx.body = { data: await readUploadDefaults(strapi) };
+      },
       async get(ctx: any) {
         ctx.body = { data: await readSettingsView(strapi) };
       },
@@ -151,6 +158,7 @@ export default {
       type: 'admin',
       routes: [
         { method: 'GET', path: '/candidates', handler: 'bulk.candidates', config: requires('read') },
+        { method: 'GET', path: '/jobs', handler: 'bulk.listJobs', config: requires('read') },
         { method: 'POST', path: '/jobs', handler: 'bulk.startJob', config: requires('convert') },
         { method: 'GET', path: '/jobs/:id', handler: 'bulk.getJob', config: requires('read') },
         { method: 'POST', path: '/jobs/:id/pause', handler: 'bulk.pauseJob', config: requires('convert') },
@@ -161,6 +169,12 @@ export default {
         { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('convert') },
         { method: 'POST', path: '/pairs/:id/revert', handler: 'pairs.revert', config: requires('convert') },
         { method: 'POST', path: '/pairs/:id/remigrate', handler: 'pairs.remigrate', config: requires('convert') },
+        {
+          method: 'GET',
+          path: '/upload-defaults',
+          handler: 'settings.uploadDefaults',
+          config: { policies: [{ name: 'admin::hasPermissions', config: { actions: ['plugin::upload.read'] } }] },
+        },
         { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
         { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
         { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },

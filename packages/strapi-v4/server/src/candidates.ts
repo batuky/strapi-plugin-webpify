@@ -51,8 +51,10 @@ async function candidateQuery(strapi: any, filters: CandidateFilters) {
     });
 
   for (const p of excluded) {
-    q.whereNot(function (this: any) {
-      this.where(`${files}.folder_path`, p).orWhere(`${files}.folder_path`, 'like', `${p}/%`);
+    q.where(function (this: any) {
+      this.whereNull(`${files}.folder_path`).orWhereNot(function (this: any) {
+        this.where(`${files}.folder_path`, p).orWhere(`${files}.folder_path`, 'like', `${p}/%`);
+      });
     });
   }
   if (filters.folder !== undefined) {

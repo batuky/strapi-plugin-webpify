@@ -9,7 +9,7 @@ describe('in-text Usage migration (v4)', () => {
   let t: TestApp;
   let n = 0;
   beforeAll(async () => {
-    t = await bootApp({ webpifyConfig: { convertOnUpload: false, jobDelayMs: 0 } });
+    t = await bootApp({ webpifyConfig: { convertOnUpload: false, delayBetweenFilesMs: 0 } });
   });
   afterAll(() => t.destroy());
 

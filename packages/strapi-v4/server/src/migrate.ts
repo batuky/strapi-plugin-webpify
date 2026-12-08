@@ -78,6 +78,12 @@ export async function migrateFile(
       },
       files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
     });
+    const extra: Record<string, unknown> = {};
+    if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
+    if (original.locale !== undefined && original.locale !== null) extra.locale = original.locale;
+    if (Object.keys(extra).length) {
+      await strapi.db.query(FILE_UID).update({ where: { id: copy.id }, data: extra });
+    }
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }

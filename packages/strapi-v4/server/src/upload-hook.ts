@@ -25,6 +25,13 @@ interface UploadFile {
 
 const CONVERTIBLE_MIME = /^image\/(png|jpe?g)$/i;
 const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
+const validQuality = (q: unknown): number | undefined =>
+  typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
+
+export interface UploadOutcome {
+  converted: boolean;
+  reason?: string;
+}
 
 /**
  * Wraps the upload plugin so every upload path (admin modal, REST, programmatic,
@@ -41,24 +48,38 @@ export function installUploadHook(strapi: any): void {
   const uploadService = uploadPlugin.service('upload');
   const imageManipulation = uploadPlugin.service('image-manipulation');
   const choices = new Map<string, Choice>();
+  const outcomes = new Map<string, UploadOutcome>();
 
   const wrapUpload = (original: (...a: any[]) => any) =>
     async function (this: unknown, params: any, ...rest: any[]) {
       const files: any[] = Array.isArray(params?.files) ? params.files : params?.files ? [params.files] : [];
       const infos: any[] = Array.isArray(params?.data?.fileInfo) ? params.data.fileInfo : [params?.data?.fileInfo];
-      const keys: string[] = [];
+      const fileKeys: Array<string | undefined> = [];
       files.forEach((file, i) => {
         const key = filepathOf(file);
+        fileKeys.push(key);
         const choice = infos[i]?.webpify;
         if (key && choice && typeof choice === 'object') {
           choices.set(key, choice);
-          keys.push(key);
         }
       });
       try {
-        return await original.call(this, params, ...rest);
+        const result = await original.call(this, params, ...rest);
+        if (Array.isArray(result)) {
+          result.forEach((entity: any, i: number) => {
+            const key = fileKeys[i];
+            const outcome = key ? outcomes.get(key) : undefined;
+            if (outcome && entity && typeof entity === 'object') entity.webpify = outcome;
+          });
+        }
+        return result;
       } finally {
-        keys.forEach((k) => choices.delete(k));
+        fileKeys.forEach((k) => {
+          if (k) {
+            choices.delete(k);
+            outcomes.delete(k);
+          }
+        });
       }
     };
 
@@ -67,23 +88,31 @@ export function installUploadHook(strapi: any): void {
     const key = filepathOf(params?.file);
     if (key) choices.set(key, { replace: true });
     try {
-      return await originalReplace.call(this, id, params, ...rest);
+      const result = await originalReplace.call(this, id, params, ...rest);
+      const outcome = key ? outcomes.get(key) : undefined;
+      if (outcome && result && typeof result === 'object') result.webpify = outcome;
+      return result;
     } finally {
-      if (key) choices.delete(key);
+      if (key) {
+        choices.delete(key);
+        outcomes.delete(key);
+      }
     }
   };
   uploadService.upload = wrapUpload(uploadService.upload);
 
   const originalOptimize = imageManipulation.optimize;
   imageManipulation.optimize = async function (this: unknown, file: UploadFile) {
-    const keepOriginal = (reason: string) => {
-      strapi.log.info(`[webpify] ${file.name} kept in its own format (reason: ${reason})`);
+    const key = filepathOf(file);
+    const keepOriginal = (reason: string, log = true) => {
+      if (key) outcomes.set(key, { converted: false, reason });
+      if (log) strapi.log.info(`[webpify] ${file.name} kept in its own format (reason: ${reason})`);
       return originalOptimize.call(this, file);
     };
 
-    if (!CONVERTIBLE_MIME.test(file.mime)) return originalOptimize.call(this, file);
+    if (!CONVERTIBLE_MIME.test(file.mime)) return keepOriginal('unsupported', false);
 
-    const choice = choices.get(file.filepath);
+    const choice = key ? choices.get(key) : undefined;
     if (choice?.replace) return keepOriginal('replace');
 
     const settings = await resolveSettings(strapi);
@@ -96,7 +125,7 @@ export function installUploadHook(strapi: any): void {
     const input = await fs.promises.readFile(file.filepath);
     const result = await convertImage(input, {
       mime: file.mime,
-      quality: choice?.quality ?? settings.quality,
+      quality: validQuality(choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
@@ -105,6 +134,7 @@ export function installUploadHook(strapi: any): void {
 
     const out = path.join(file.tmpWorkingDirectory, `webpify-${file.hash}.webp`);
     await fs.promises.writeFile(out, result.buffer);
+    if (key) outcomes.set(key, { converted: true });
     return {
       ...file,
       filepath: out,

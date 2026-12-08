@@ -4,7 +4,7 @@ import type { UsageRow } from './usage';
 /** Rows read per query while scanning a table (the whole table is never held in memory). */
 export const PAGE_SIZE = 500;
 
-const TEXT_TYPES = new Set(['string', 'text', 'richtext', 'json']);
+const TEXT_TYPES = new Set(['string', 'text', 'richtext', 'json', 'blocks']);
 
 interface TextColumn {
   column: string;
@@ -47,7 +47,7 @@ export function textTables(strapi: any): TextTable[] {
       const type = attributeType(strapi, meta, name, attr);
       if (!type || !TEXT_TYPES.has(type)) continue;
       const column = meta.attributes?.[name]?.columnName as string | undefined;
-      if (column) columns.push({ column, json: type === 'json' });
+      if (column) columns.push({ column, json: type === 'json' || type === 'blocks' });
     }
     if (columns.length) tables.push({ uid, table: meta.tableName, columns });
   }

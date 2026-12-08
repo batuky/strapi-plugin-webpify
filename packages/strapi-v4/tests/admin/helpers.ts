@@ -111,6 +111,15 @@ export const fakeApi = (routes: Record<string, unknown>) => ({
   },
 });
 
+export const uploadDefaultsResponse = (overrides: Record<string, unknown> = {}) => ({
+  data: {
+    convertOnUpload: true,
+    quality: 80,
+    excludedFolders: [],
+    ...overrides,
+  },
+});
+
 export const settingsResponse = (overrides: Record<string, unknown> = {}) => ({
   data: {
     settings: { convertOnUpload: true, quality: 80, excludedFolders: [], keepIfLarger: false, ...overrides },

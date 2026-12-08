@@ -46,6 +46,24 @@ describe('per-file choice, skips and channels', () => {
     expect(app.logs.some((l) => l.includes('mail.png') && l.includes('excluded-folder'))).toBe(true);
   });
 
+  it('resolves excluded folders by pathId even when pathId differs from id', async () => {
+    const folder = await app.strapi.db.query('plugin::upload.folder').findOne({ where: { name: 'Email templates' } });
+    expect(folder).toBeTruthy();
+    await app.strapi.db.query('plugin::upload.folder').update({
+      where: { id: folder.id },
+      data: { pathId: 999, path: '/999' },
+    });
+    const res = await app.admin.upload({
+      buffer: await makePng(200, 200),
+      filename: 'pathid-mismatch.png',
+      contentType: 'image/png',
+      fileInfo: { name: 'pathid-mismatch.png', folder: folder.id },
+    });
+    expect(res.status).toBeLessThan(300);
+    expect((await byName('pathid-mismatch.png')).mime).toBe('image/png');
+    expect(res.body[0].webpify).toEqual({ status: 'kept', reason: 'excluded-folder' });
+  });
+
   it('uploads gif and svg in their own format', async () => {
     await app.admin.upload({ buffer: await makeGif(), filename: 'anim.gif', contentType: 'image/gif' });
     await app.admin.upload({ buffer: makeSvg(), filename: 'logo.svg', contentType: 'image/svg+xml' });

@@ -16,6 +16,8 @@ interface PendingChoice {
 }
 
 const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
+const validQuality = (q: unknown): number | undefined =>
+  typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
 async function isFolderExcluded(strapi: any, file: any, excluded: Array<string | number>) {
   if (!excluded.length || !file.folderPath) return false;
@@ -23,7 +25,7 @@ async function isFolderExcluded(strapi: any, file: any, excluded: Array<string |
   if (!ids.length) return false;
   const folders = await strapi.db
     .query('plugin::upload.folder')
-    .findMany({ where: { id: { $in: ids } } });
+    .findMany({ where: { pathId: { $in: ids } } });
   const wanted = excluded.map(String);
   return folders.some((f: any) => wanted.includes(String(f.id)) || wanted.includes(String(f.name)));
 }
@@ -122,7 +124,7 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
     const input = await fs.promises.readFile(file.filepath);
     const result = await convertImage(input, {
       mime: file.mime,
-      quality: request.choice?.quality ?? settings.quality,
+      quality: validQuality(request.choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
