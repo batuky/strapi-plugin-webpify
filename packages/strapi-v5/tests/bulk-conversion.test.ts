@@ -1,0 +1,179 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bootApp, type FileRecord, type TestApp } from './helpers/app';
+import { makeJpeg, makePng, makeTinyPng } from './helpers/images';
+
+const ARTICLE = 'api::article.article';
+
+describe('bulk conversion job', () => {
+  let app: TestApp;
+  let folderId: number;
+  const byName = new Map<string, FileRecord>();
+  const migrated: any[] = [];
+  const hookCalls: any[] = [];
+
+  const upload = async (filename: string, buffer: Buffer, contentType: string, fileInfo: object = {}) => {
+    const res = await app.admin.upload({ buffer, filename, contentType, fileInfo });
+    expect(res.status).toBe(201);
+    return res.body[0] as FileRecord;
+  };
+  const docs = () => app.strapi.documents(ARTICLE);
+  const populate = { cover: true, gallery: true, hero: { populate: { image: true } }, sections: { populate: '*' } };
+  const view = async (documentId: string, status: 'draft' | 'published') =>
+    docs().findOne({ documentId, status, populate });
+  const webpOf = async (original: FileRecord) => {
+    const pair = await app.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: original.id } });
+    return pair ? ((await app.files()).find((f) => f.id === pair.webpId) ?? null) : null;
+  };
+  const usageRows = (fileId: number) => app.strapi.db.connection('files_related_mph').where({ file_id: fileId });
+
+  const runJob = async (body: object, client = app.admin) => {
+    const started = await client.post('/webpify/jobs', body);
+    expect(started.status).toBe(202);
+    const id = started.body.data.id;
+    for (let i = 0; i < 200; i++) {
+      const res = await app.admin.get(`/webpify/jobs/${id}`);
+      if (res.body.data.status === 'completed') return res.body.data;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('job did not complete');
+  };
+
+  beforeAll(async () => {
+    app = await bootApp({ webpify: { convertOnUpload: false, delayBetweenFilesMs: 0 } });
+    folderId = (await app.admin.createFolder('Photos')).body.data.id;
+    app.strapi.eventHub.on('webpify.migrated', (e: any) => migrated.push(e));
+    app.strapi.config.set('plugin::webpify.afterMigrate', async (e: any) => void hookCalls.push(e));
+    const png = await makePng(256, 256);
+    byName.set(
+      'a.png',
+      await upload('a.png', png, 'image/png', { folder: folderId, alternativeText: 'alt A', caption: 'cap A' }),
+    );
+    byName.set('b.jpg', await upload('b.jpg', await makeJpeg(200, 200), 'image/jpeg'));
+    byName.set('tiny.png', await upload('tiny.png', await makeTinyPng(), 'image/png'));
+    byName.set('fail.png', await upload('fail.png', png, 'image/png'));
+  });
+  afterAll(async () => {
+    await app?.destroy();
+  });
+
+  const a = () => byName.get('a.png')!;
+  const b = () => byName.get('b.jpg')!;
+  const tiny = () => byName.get('tiny.png')!;
+
+  it('copies files to WebP, moves usages in draft and published rows, keeps order and originals', async () => {
+    const created = await docs().create({
+      data: {
+        title: 'one',
+        cover: a().id,
+        gallery: [b().id, a().id, tiny().id],
+        hero: { image: a().id },
+        sections: [
+          { __component: 'shared.image-block', image: b().id },
+          { __component: 'shared.image-block', image: a().id },
+        ],
+      },
+      status: 'draft',
+    });
+    await docs().publish({ documentId: created.documentId });
+    expect(await usageRows(a().id)).not.toHaveLength(0);
+
+    const job = await runJob({ fileIds: [a().id, b().id, tiny().id] });
+    expect(job.counts).toMatchObject({ total: 3, done: 2, skipped: 1, failed: 0, pending: 0 });
+    expect(job.items.find((i: any) => i.fileId === tiny().id)).toMatchObject({ status: 'skipped', reason: 'larger' });
+
+    const wa = (await webpOf(a()))!;
+    const wb = (await webpOf(b()))!;
+    expect(wa).toMatchObject({
+      name: 'a.webp',
+      mime: 'image/webp',
+      ext: '.webp',
+      alternativeText: 'alt A',
+      caption: 'cap A',
+      folderPath: a().folderPath,
+    });
+    expect(wb.name).toBe('b.webp');
+    expect(wa.hash).not.toBe(a().hash);
+    expect(app.readUpload(wa.url).subarray(8, 12).toString()).toBe('WEBP');
+    expect(wa.formats?.thumbnail?.ext).toBe('.webp');
+
+    // Paired files no longer appear in the candidate list.
+    const remainingCandidates = (await app.admin.get('/webpify/candidates?pageSize=100')).body.data.map(
+      (f: any) => f.id,
+    );
+    expect(remainingCandidates).not.toContain(a().id);
+    expect(remainingCandidates).not.toContain(b().id);
+    expect(remainingCandidates).toContain(tiny().id);
+
+    // Originals remain as records; no WebP copy for the skipped file.
+    const files = await app.files();
+    expect(files.map((f) => f.name)).toEqual(expect.arrayContaining(['a.png', 'b.jpg', 'tiny.png']));
+    expect(await webpOf(tiny())).toBeNull();
+
+    for (const status of ['draft', 'published'] as const) {
+      const row = await view(created.documentId, status);
+      expect(row.cover.id).toBe(wa.id);
+      expect(row.gallery.map((f: any) => f.id)).toEqual([wb.id, wa.id, tiny().id]);
+      expect(row.hero.image.id).toBe(wa.id);
+      expect(row.sections.map((s: any) => s.image.id)).toEqual([wb.id, wa.id]);
+    }
+    expect(await usageRows(a().id)).toHaveLength(0);
+    expect(await usageRows(b().id)).toHaveLength(0);
+    expect(await usageRows(tiny().id)).toHaveLength(2); // draft + published row
+
+    // Hook and event receive the affected entries (both rows) for each migrated file.
+    const rows = await app.strapi.db.query(ARTICLE).findMany({ where: { documentId: created.documentId } });
+    const ids = rows.map((r: any) => r.id).sort();
+    for (const calls of [hookCalls, migrated]) {
+      const call = calls.find((c) => c.pair.originalId === a().id);
+      expect(call.direction).toBe('forward');
+      expect(call.pair.webpId).toBe(wa.id);
+      expect(call.entries.map((e: any) => e.id).sort()).toEqual(ids);
+      expect(call.entries.every((e: any) => e.uid === ARTICLE && e.documentId === created.documentId)).toBe(true);
+    }
+  });
+
+  it('removes the WebP copy and keeps usages on the Original when a file fails midway', async () => {
+    const f = byName.get('fail.png')!;
+    const created = await docs().create({ data: { title: 'two', cover: f.id }, status: 'draft' });
+    const before = (await app.files()).length;
+    const off = app.strapi.db.lifecycles.subscribe({
+      models: ['plugin::webpify.pair'],
+      beforeCreate(event: any) {
+        if (event.params.data.originalId === f.id) throw new Error('boom');
+      },
+    });
+    let job;
+    try {
+      job = await runJob({ fileIds: [f.id] });
+    } finally {
+      off();
+    }
+    expect(job.items[0]).toMatchObject({ fileId: f.id, status: 'failed' });
+    expect(job.items[0].reason).toContain('boom');
+    expect((await app.files()).length).toBe(before);
+    expect((await docs().findOne({ documentId: created.documentId, populate: ['cover'] })).cover.id).toBe(f.id);
+    expect(await webpOf(f)).toBeNull();
+  });
+
+  it('selects "all" candidates by filter and skips files that already have a Pair', async () => {
+    const png = await upload('c.png', await makePng(256, 256), 'image/png');
+    const job = await runJob({ all: true, filter: { mime: 'image/png' } });
+    const touched = job.items.map((i: any) => i.fileId);
+    expect(touched).toContain(png.id);
+    expect(touched).not.toContain(a().id);
+    expect(touched).not.toContain(b().id);
+    expect(job.counts.failed).toBe(0);
+    expect(await webpOf(png)).not.toBeNull();
+  });
+
+  it('needs the convert permission to start and read to follow a job', async () => {
+    const readOnly = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
+    expect((await readOnly.post('/webpify/jobs', { fileIds: [a().id] })).status).toBe(403);
+    const convertOnly = await app.createAdminClient([{ action: 'plugin::webpify.convert' }]);
+    const started = await convertOnly.post('/webpify/jobs', { fileIds: [] });
+    expect(started.status).toBe(202);
+    expect((await convertOnly.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(403);
+    const reader = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
+    expect((await reader.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(200);
+  });
+});

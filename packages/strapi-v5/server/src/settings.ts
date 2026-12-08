@@ -6,6 +6,9 @@ export interface WebpifySettings {
   keepIfLarger: boolean;
   maxSyncMB: number;
   maxSyncMegapixels: number;
+  /** Bulk conversion: parallel files and pause between files (ms). Config only. */
+  concurrency: number;
+  delayBetweenFilesMs: number;
 }
 
 export const DEFAULT_SETTINGS: WebpifySettings = {
@@ -15,6 +18,8 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   keepIfLarger: false,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
+  concurrency: 1,
+  delayBetweenFilesMs: 200,
 };
 
 /** Keys an admin may override from the settings page (stored in the plugin store). */
@@ -44,6 +49,8 @@ const RULES: Record<string, Rule> = {
 const CONFIG_ONLY_RULES: Record<string, Rule> = {
   maxSyncMB: [positive, 'must be a positive number'],
   maxSyncMegapixels: [positive, 'must be a positive number'],
+  concurrency: [(v) => Number.isInteger(v) && (v as number) >= 1, 'must be a positive integer'],
+  delayBetweenFilesMs: [(v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'must be zero or more'],
 };
 
 /** Returns human-readable problems; empty when valid. `allowConfigOnly` admits ops keys (config only). */

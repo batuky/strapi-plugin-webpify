@@ -1,3 +1,4 @@
+import { Images } from '@strapi/icons';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
 import { attachUploadModal, type UploadDefaults } from './upload-modal/attach';
@@ -23,7 +24,13 @@ async function loadDefaults(): Promise<UploadDefaults> {
 
 export default {
   register(app: any) {
-    // Later tickets add the bulk-convert tab here.
+    app.addMenuLink({
+      to: `plugins/${PLUGIN_ID}`,
+      icon: Images,
+      intlLabel: { id: getTranslation('bulk.menu'), defaultMessage: 'Bulk conversion' },
+      permissions: PERMISSIONS.read,
+      Component: () => import('./pages/BulkPage').then((m) => ({ default: m.BulkPage })),
+    });
     app.addSettingsLink('global', {
       id: `${PLUGIN_ID}-settings`,
       intlLabel: { id: getTranslation('settings.link'), defaultMessage: 'Webpify' },
@@ -31,6 +38,7 @@ export default {
       permissions: PERMISSIONS.settings,
       Component: () => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
     });
+    app.registerPlugin?.({ id: PLUGIN_ID, name: PLUGIN_ID });
   },
   bootstrap() {
     // Variant A strip/badges in the legacy upload modal; the new Media Library gets no UI (ADR 0004).

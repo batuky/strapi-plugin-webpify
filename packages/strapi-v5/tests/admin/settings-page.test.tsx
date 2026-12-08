@@ -63,13 +63,21 @@ describe('settings form', () => {
 });
 
 describe('plugin registration', () => {
-  it('adds a settings link guarded by the settings permission', () => {
+  it('adds a settings link and a bulk conversion menu link guarded by permissions', () => {
     const addSettingsLink = vi.fn();
-    admin.register({ addSettingsLink } as never);
+    const addMenuLink = vi.fn();
+    const registerPlugin = vi.fn();
+    admin.register({ addSettingsLink, addMenuLink, registerPlugin } as never);
     expect(addSettingsLink).toHaveBeenCalledTimes(1);
     const [section, link] = addSettingsLink.mock.calls[0]!;
     expect(section).toBe('global');
     expect(link.permissions).toEqual([{ action: 'plugin::webpify.settings', subject: null }]);
+
+    expect(addMenuLink).toHaveBeenCalledTimes(1);
+    const [menu] = addMenuLink.mock.calls[0]!;
+    expect(menu.to).toBe('plugins/webpify');
+    expect(menu.permissions).toEqual([{ action: 'plugin::webpify.read', subject: null }]);
+    expect(registerPlugin).toHaveBeenCalledWith({ id: 'webpify', name: 'webpify' });
   });
 
   it('ships en and tr with identical keys, prefixed per locale', async () => {

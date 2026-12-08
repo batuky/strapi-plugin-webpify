@@ -1,3 +1,6 @@
+import { createBulkService, type BulkService } from './bulk';
+import { listCandidates, parseFilter, parsePage } from './candidates';
+import { contentTypes } from './content-types';
 import {
   DEFAULT_SETTINGS,
   readSettingsView,
@@ -34,7 +37,35 @@ export default {
       if (errors.length) throw new Error(`webpify config invalid: ${errors.join('; ')}`);
     },
   },
+  contentTypes,
   controllers: {
+    bulk: ({ strapi }: { strapi: any }) => {
+      let service: BulkService | undefined;
+      const bulk = () => (service ??= createBulkService(strapi));
+      return {
+        async candidates(ctx: any) {
+          ctx.body = await listCandidates(strapi, parseFilter(ctx.query), parsePage(ctx.query));
+        },
+        async startJob(ctx: any) {
+          const body = ctx.request.body ?? {};
+          const fileIds = body.fileIds;
+          const validIds = Array.isArray(fileIds) && fileIds.every((n: unknown) => Number.isInteger(n));
+          if (body.all !== true && !validIds) return ctx.badRequest('Provide fileIds (integers) or all: true');
+          const id = await bulk().start({
+            all: body.all === true,
+            fileIds: validIds ? fileIds : undefined,
+            filter: parseFilter(body.filter ?? {}),
+          });
+          ctx.status = 202;
+          ctx.body = { data: await bulk().view(id) };
+        },
+        async getJob(ctx: any) {
+          const job = await bulk().view(Number(ctx.params.id));
+          if (!job) return ctx.notFound('Job not found');
+          ctx.body = { data: job };
+        },
+      };
+    },
     settings: ({ strapi }: { strapi: any }) => ({
       async get(ctx: any) {
         ctx.body = { data: await readSettingsView(strapi) };
@@ -56,6 +87,9 @@ export default {
     admin: {
       type: 'admin',
       routes: [
+        { method: 'GET', path: '/candidates', handler: 'bulk.candidates', config: requires('read') },
+        { method: 'POST', path: '/jobs', handler: 'bulk.startJob', config: requires('convert') },
+        { method: 'GET', path: '/jobs/:id', handler: 'bulk.getJob', config: requires('read') },
         { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
         { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
         { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },
