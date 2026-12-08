@@ -6,3 +6,6 @@ autoInstallPeers: false
 allowBuilds:
   esbuild: true
   sharp: true
+  better-sqlite3: true
+  '@swc/core': false
+  core-js-pure: false

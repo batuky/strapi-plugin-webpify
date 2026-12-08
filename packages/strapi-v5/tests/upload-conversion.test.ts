@@ -1,0 +1,48 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bootApp, type TestApp } from './helpers/app';
+import { imageInfo, makeJpeg, makePng } from './helpers/images';
+
+describe('upload-time conversion (defaults)', () => {
+  let app: TestApp;
+  beforeAll(async () => {
+    app = await bootApp();
+  });
+  afterAll(async () => {
+    await app?.destroy();
+  });
+
+  it('converts a png upload to a webp file record with webp formats, keeping name and meta', async () => {
+    const folder = await app.admin.createFolder('Photos');
+    const res = await app.admin.upload({
+      buffer: await makePng(1200, 800),
+      filename: 'holiday.png',
+      contentType: 'image/png',
+      fileInfo: { name: 'holiday.png', alternativeText: 'a beach', caption: 'summer', folder: folder.body.data.id },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+
+    const file = (await app.files()).find((f) => f.name === 'holiday.webp')!;
+    expect(file).toBeDefined();
+    expect(file.ext).toBe('.webp');
+    expect(file.mime).toBe('image/webp');
+    expect(file.alternativeText).toBe('a beach');
+    expect(file.caption).toBe('summer');
+    expect(file.folderPath).toBe(`/${folder.body.data.id}`);
+    expect((await imageInfo(app.readUpload(file.url))).format).toBe('webp');
+
+    for (const key of ['thumbnail', 'small', 'medium', 'large']) {
+      const f = file.formats![key]!;
+      expect(f, key).toBeDefined();
+      expect(f.mime).toBe('image/webp');
+      expect(f.ext).toBe('.webp');
+      expect((await imageInfo(app.readUpload(f.url))).format).toBe('webp');
+    }
+  });
+
+  it('converts a jpg upload to webp', async () => {
+    await app.admin.upload({ buffer: await makeJpeg(300, 200), filename: 'photo.jpg', contentType: 'image/jpeg' });
+    const file = (await app.files()).find((f) => f.name === 'photo.webp')!;
+    expect(file.mime).toBe('image/webp');
+    expect((await imageInfo(app.readUpload(file.url))).format).toBe('webp');
+  });
+});
