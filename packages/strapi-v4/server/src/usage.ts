@@ -21,14 +21,25 @@ export interface Entry {
 const morphTable = (strapi: any): string =>
   strapi.db.metadata.get(FILE_UID).attributes.related.joinTable.name;
 
-/** Counts every Usage of `fileId`: media-field morph rows plus in-text URL occurrences. */
-export async function countUsages(strapi: any, fileId: number): Promise<number> {
+export interface UsageBreakdown {
+  media: number;
+  text: number;
+  total: number;
+}
+
+/** Counts every Usage of `fileId` split into media-field morph rows and in-text URL occurrences. */
+export async function countUsageBreakdown(strapi: any, fileId: number): Promise<UsageBreakdown> {
   const table = morphTable(strapi);
   const [{ count }] = await strapi.db.connection(table).where('file_id', fileId).count({ count: '*' });
   const media = Number(count);
   const file = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId } });
-  if (!file) return media;
-  return media + (await countTextUsages(strapi, file));
+  const text = file ? await countTextUsages(strapi, file) : 0;
+  return { media, text, total: media + text };
+}
+
+/** Counts every Usage of `fileId`: media-field morph rows plus in-text URL occurrences. */
+export async function countUsages(strapi: any, fileId: number): Promise<number> {
+  return (await countUsageBreakdown(strapi, fileId)).total;
 }
 
 /** Moves every media-field usage of `fromFileId` to `toFileId`; returns the rows that moved. */
