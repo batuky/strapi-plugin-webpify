@@ -4,6 +4,7 @@ import { candidatesController, jobsController, settingsController } from './cont
 import { contentTypes } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
+import { startJobPoller, stopJobPoller } from './jobs';
 
 export default {
   config: {
@@ -17,9 +18,15 @@ export default {
   controllers: { settings: settingsController, candidates: candidatesController, jobs: jobsController },
   routes: { admin: adminRoutes },
   async register({ strapi }: { strapi: any }) {
-    await strapi.admin.services.permission.actionProvider.registerMany(permissionActions);
+    const provider = strapi.admin.services.permission.actionProvider;
+    const pending = permissionActions.filter((a) => !provider.has?.(`plugin::webpify.${a.uid}`) && !provider.get?.(`plugin::webpify.${a.uid}`));
+    if (pending.length) await provider.registerMany(pending);
   },
-  bootstrap({ strapi }: { strapi: any }) {
+  async bootstrap({ strapi }: { strapi: any }) {
     installUploadHook(strapi);
+    await startJobPoller(strapi);
+  },
+  destroy({ strapi }: { strapi: any }) {
+    stopJobPoller(strapi);
   },
 };

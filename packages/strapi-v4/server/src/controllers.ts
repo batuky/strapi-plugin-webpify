@@ -1,5 +1,5 @@
 import { candidateIds, listCandidates, onlyCandidates, type CandidateFilters } from './candidates';
-import { jobView, startJob } from './jobs';
+import { controlJob, jobView, listJobs, startJob, type JobAction } from './jobs';
 import { getAdminView, resetAdminSettings, saveAdminSettings, validateSettings } from './settings';
 
 export const settingsController = ({ strapi }: { strapi: any }) => ({
@@ -42,27 +42,40 @@ export const candidatesController = ({ strapi }: { strapi: any }) => ({
   },
 });
 
-export const jobsController = ({ strapi }: { strapi: any }) => ({
-  async create(ctx: any) {
-    const body = ctx.request.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return ctx.badRequest('Body must be an object');
-    const filters = parseFilters(body.filters);
-    let requested: number[];
-    if (body.all === true) {
-      requested = await candidateIds(strapi, filters);
-    } else if (Array.isArray(body.fileIds) && body.fileIds.every((i: unknown) => Number.isInteger(i))) {
-      requested = await onlyCandidates(strapi, body.fileIds);
-    } else {
-      return ctx.badRequest('Send `fileIds` (array of file ids) or `all: true`');
-    }
-    if (!requested.length) return ctx.badRequest('No candidates to convert');
-    const job = await startJob(strapi, requested, { all: body.all === true, filters });
-    ctx.status = 202;
-    ctx.body = { data: { id: job.id, status: job.status } };
-  },
-  async findOne(ctx: any) {
-    const view = await jobView(strapi, Number(ctx.params.id));
-    if (!view) return ctx.notFound('Job not found');
-    ctx.body = { data: view };
-  },
-});
+export const jobsController = ({ strapi }: { strapi: any }) => {
+  const act = (action: JobAction) => async (ctx: any) => {
+    const res = await controlJob(strapi, Number(ctx.params.id), action);
+    if (res.status !== 200) return res.status === 404 ? ctx.notFound(res.message) : ctx.conflict(res.message);
+    ctx.body = { data: res.data };
+  };
+  return {
+    async find(ctx: any) {
+      ctx.body = { data: await listJobs(strapi) };
+    },
+    async create(ctx: any) {
+      const body = ctx.request.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return ctx.badRequest('Body must be an object');
+      const filters = parseFilters(body.filters);
+      let requested: number[];
+      if (body.all === true) {
+        requested = await candidateIds(strapi, filters);
+      } else if (Array.isArray(body.fileIds) && body.fileIds.every((i: unknown) => Number.isInteger(i))) {
+        requested = await onlyCandidates(strapi, body.fileIds);
+      } else {
+        return ctx.badRequest('Send `fileIds` (array of file ids) or `all: true`');
+      }
+      if (!requested.length) return ctx.badRequest('No candidates to convert');
+      const job = await startJob(strapi, requested, { all: body.all === true, filters });
+      ctx.status = 202;
+      ctx.body = { data: { id: job.id, status: job.status } };
+    },
+    async findOne(ctx: any) {
+      const view = await jobView(strapi, Number(ctx.params.id));
+      if (!view) return ctx.notFound('Job not found');
+      ctx.body = { data: view };
+    },
+    pause: act('pause'),
+    resume: act('resume'),
+    cancel: act('cancel'),
+  };
+};
