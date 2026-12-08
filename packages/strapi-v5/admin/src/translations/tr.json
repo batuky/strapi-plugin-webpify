@@ -1,0 +1,19 @@
+{
+  "settings.link": "Webpify",
+  "settings.title": "Webpify",
+  "settings.subtitle": "Yeni yüklemeler için WebP dönüşüm varsayılanları. Burada kaydedilen değerler plugin config'ini ezer.",
+  "settings.convertOnUpload": "Yüklemeleri WebP'ye dönüştür",
+  "settings.convertOnUpload.hint": "Yükleyen kişi dosya başına seçim yapmadığında geçerlidir.",
+  "settings.quality": "Kalite",
+  "settings.quality.hint": "1 ile 100 arası. Yüksek değer daha fazla ayrıntı korur ve dosyayı büyütür.",
+  "settings.excludedFolders": "Hariç tutulan klasörler",
+  "settings.excludedFolders.hint": "Virgülle ayrılmış klasör adları veya id'leri. Bu klasörlere (ve alt klasörlerine) yapılan yüklemeler dönüştürülmez.",
+  "settings.keepIfLarger": "WebP daha büyük olsa da koru",
+  "settings.keepIfLarger.hint": "Varsayılan olarak WebP daha büyük çıkarsa özgün format korunur.",
+  "settings.save": "Kaydet",
+  "settings.reset": "Varsayılana dön",
+  "settings.saved": "Ayarlar kaydedildi",
+  "settings.resetDone": "Config varsayılanlarına dönüldü",
+  "settings.error": "Bir sorun oluştu. Ayarlar değiştirilmedi.",
+  "settings.overridden": "Kaydedilmiş değer"
+}
