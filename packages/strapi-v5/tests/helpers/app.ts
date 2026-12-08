@@ -55,6 +55,8 @@ export interface Client {
   token: string;
   get(url: string): Promise<ApiResponse>;
   post(url: string, body?: unknown): Promise<ApiResponse>;
+  put(url: string, body?: unknown): Promise<ApiResponse>;
+  delete(url: string): Promise<ApiResponse>;
   /** Admin `POST /upload` (modal / Media Library). Resolves to the response; files are in `body`. */
   upload(file: UploadInput | UploadInput[], opts?: { path?: string }): Promise<ApiResponse>;
   /** Replace media: `POST /upload?id=<id>`. */
@@ -161,6 +163,8 @@ export async function bootApp(opts: BootOptions = {}): Promise<TestApp> {
       token,
       get: (url) => wrap(auth(request(server).get(url))),
       post: (url, body) => wrap(auth(request(server).post(url)).send(body as object | undefined)),
+      put: (url, body) => wrap(auth(request(server).put(url)).send(body as object | undefined)),
+      delete: (url) => wrap(auth(request(server).delete(url))),
       upload: (file, o) => {
         const r = auth(request(server).post(o?.path ?? '/upload'));
         const list = Array.isArray(file) ? file : [file];

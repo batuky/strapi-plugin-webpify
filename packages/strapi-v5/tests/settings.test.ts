@@ -1,0 +1,97 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bootApp, type TestApp } from './helpers/app';
+import { makePng } from './helpers/images';
+
+const URL_ = '/webpify/settings';
+
+describe('settings page API', () => {
+  let app: TestApp;
+  beforeAll(async () => {
+    app = await bootApp({ webpify: { quality: 60, maxSyncMB: 5, keepIfLarger: false } });
+  });
+  afterAll(async () => {
+    await app?.destroy();
+  });
+
+  const png = async (name: string) => ({ buffer: await makePng(256, 256), filename: name, contentType: 'image/png' });
+  const lastFile = async () => (await app.files()).at(-1)!;
+
+  it('registers the settings permission action', async () => {
+    const res = await app.admin.get('/admin/permissions');
+    const ids = JSON.stringify(res.body);
+    for (const a of ['read', 'convert', 'settings']) expect(ids).toContain(`plugin::webpify.${a}`);
+  });
+
+  it('opens with the config values and hides ops limits', async () => {
+    const res = await app.admin.get(URL_);
+    expect(res.status).toBe(200);
+    expect(res.body.data.settings).toEqual({
+      convertOnUpload: true,
+      quality: 60,
+      excludedFolders: [],
+      keepIfLarger: false,
+    });
+    expect(res.body.data.defaults.quality).toBe(60);
+    expect(res.body.data.overridden).toEqual([]);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|heapPause|concurrency|delayBetween/);
+  });
+
+  it('role without the settings permission gets 403', async () => {
+    const limited = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
+    expect((await limited.get(URL_)).status).toBe(403);
+    expect((await limited.put(URL_, { quality: 10 })).status).toBe(403);
+    expect((await limited.delete(URL_)).status).toBe(403);
+    const allowed = await app.createAdminClient([{ action: 'plugin::webpify.settings' }]);
+    expect((await allowed.get(URL_)).status).toBe(200);
+  });
+
+  it('saved values override config for later uploads, and reset brings config back', async () => {
+    await app.admin.upload(await png('before.png'));
+    const sizeAtConfigQuality = (await lastFile()).size;
+
+    const saved = await app.admin.put(URL_, { quality: 20 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.quality).toBe(20);
+    expect(saved.body.data.overridden).toEqual(['quality']);
+    expect((await app.admin.get(URL_)).body.data.settings.quality).toBe(20);
+
+    await app.admin.upload(await png('low.png'));
+    const low = await lastFile();
+    expect(low.mime).toBe('image/webp');
+    expect(low.size).toBeLessThan(sizeAtConfigQuality);
+
+    await app.admin.put(URL_, { convertOnUpload: false });
+    await app.admin.upload(await png('off.png'));
+    expect((await lastFile()).mime).toBe('image/png');
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings).toMatchObject({ quality: 60, convertOnUpload: true });
+    expect(reset.body.data.overridden).toEqual([]);
+    await app.admin.upload(await png('after.png'));
+    const after = await lastFile();
+    expect(after.mime).toBe('image/webp');
+    expect(after.size).toBe(sizeAtConfigQuality);
+  });
+
+  it('rejects invalid values and ops keys without changing anything', async () => {
+    for (const body of [
+      { quality: 0 },
+      { quality: 101 },
+      { quality: 'high' },
+      { convertOnUpload: 'yes' },
+      { excludedFolders: 'a' },
+      { keepIfLarger: 1 },
+      { maxSyncMB: 1 },
+    ]) {
+      expect((await app.admin.put(URL_, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await app.admin.get(URL_)).body.data.overridden).toEqual([]);
+  });
+});
+
+describe('config validation', () => {
+  it('refuses to boot with an invalid webpify config', async () => {
+    await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
+  });
+});
