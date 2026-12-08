@@ -23,7 +23,7 @@
     "image-optimization"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "publishConfig": {
     "access": "public",
@@ -55,11 +55,17 @@
     "test": "vitest run --passWithNoTests"
   },
   "peerDependencies": {
-    "@strapi/strapi": "^5.0.0"
+    "@strapi/strapi": "^5.0.0",
+    "sharp": ">=0.32.0"
   },
   "devDependencies": {
     "@strapi-plugin-webpify/core": "workspace:*",
+    "@strapi/strapi": "5.65.0",
     "@types/node": "^22.15.0",
+    "@types/supertest": "^6.0.3",
+    "better-sqlite3": "12.4.1",
+    "sharp": "0.35.5",
+    "supertest": "^7.1.0",
     "tsup": "^8.5.0",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4"

@@ -1,0 +1,8 @@
+{
+  "collectionName": "components_shared_image_blocks",
+  "info": { "displayName": "Image block" },
+  "attributes": {
+    "image": { "type": "media", "multiple": false, "allowedTypes": ["images", "files"] },
+    "caption": { "type": "richtext" }
+  }
+}
