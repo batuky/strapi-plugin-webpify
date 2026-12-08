@@ -5,6 +5,7 @@
   "attributes": {
     "image": { "type": "media", "multiple": false, "allowedTypes": ["images"] },
     "images": { "type": "media", "multiple": true, "allowedTypes": ["images"] },
-    "text": { "type": "text" }
+    "text": { "type": "text" },
+    "richJson": { "type": "customField", "customField": "global::rich-json" }
   }
 }

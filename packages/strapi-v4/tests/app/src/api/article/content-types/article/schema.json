@@ -9,6 +9,7 @@
     "cover": { "type": "media", "multiple": false, "allowedTypes": ["images", "files"] },
     "gallery": { "type": "media", "multiple": true, "allowedTypes": ["images", "files"] },
     "body": { "type": "richtext", "pluginOptions": { "i18n": { "localized": true } } },
+    "editor": { "type": "customField", "customField": "global::ckeditor" },
     "meta": { "type": "json", "pluginOptions": { "i18n": { "localized": true } } },
     "hero": { "type": "component", "repeatable": false, "component": "shared.image-block" },
     "blocksList": { "type": "component", "repeatable": true, "component": "shared.image-block" },
