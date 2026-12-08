@@ -1,0 +1,6 @@
+.tmp/
+public/uploads/
+types/
+.strapi-updater.json
+.cache/
+build/

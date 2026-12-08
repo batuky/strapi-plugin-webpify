@@ -1,0 +1,9 @@
+{
+  "name": "webpify-v4-test-app",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@strapi/plugin-i18n": "4.26.2"
+  },
+  "strapi": { "uuid": "webpify-test" }
+}
