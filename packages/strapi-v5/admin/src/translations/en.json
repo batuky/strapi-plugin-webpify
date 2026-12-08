@@ -1,0 +1,19 @@
+{
+  "settings.link": "Webpify",
+  "settings.title": "Webpify",
+  "settings.subtitle": "WebP conversion defaults for new uploads. Values saved here override the plugin config.",
+  "settings.convertOnUpload": "Convert uploads to WebP",
+  "settings.convertOnUpload.hint": "Applies when the uploader does not choose per file.",
+  "settings.quality": "Quality",
+  "settings.quality.hint": "1 to 100. Higher keeps more detail and makes larger files.",
+  "settings.excludedFolders": "Excluded folders",
+  "settings.excludedFolders.hint": "Comma-separated folder names or ids. Uploads into these folders (and their subfolders) are not converted.",
+  "settings.keepIfLarger": "Keep the WebP even if it is larger",
+  "settings.keepIfLarger.hint": "By default the original format is kept when WebP would be larger.",
+  "settings.save": "Save",
+  "settings.reset": "Reset to default",
+  "settings.saved": "Settings saved",
+  "settings.resetDone": "Reverted to the config defaults",
+  "settings.error": "Something went wrong. The settings were not changed.",
+  "settings.overridden": "Saved value"
+}

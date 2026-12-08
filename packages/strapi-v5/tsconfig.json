@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "jsx": "react-jsx",
+    "resolveJsonModule": true,
+    "lib": ["ES2022", "DOM"],
     "paths": { "@strapi-plugin-webpify/core": ["../core/src/index.ts"] }
   },
-  "include": ["server/src/**/*.ts", "tests/**/*.ts", "tsup.config.ts"]
+  "include": ["server/src/**/*.ts", "admin/src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}", "tsup.config.ts"]
 }

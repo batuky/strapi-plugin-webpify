@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IntlProvider } from 'react-intl';
+import { DesignSystemProvider } from '@strapi/design-system';
+import { SettingsForm } from '../../admin/src/components/SettingsForm';
+import admin from '../../admin/src/index';
+import { messagesFor } from '../../admin/src/translations';
+import en from '../../admin/src/translations/en.json';
+import tr from '../../admin/src/translations/tr.json';
+
+const view = {
+  settings: { convertOnUpload: true, quality: 60, excludedFolders: ['Logos'], keepIfLarger: false },
+  defaults: { convertOnUpload: true, quality: 60, excludedFolders: ['Logos'], keepIfLarger: false },
+  overridden: [] as string[],
+};
+
+function renderForm(props: Partial<React.ComponentProps<typeof SettingsForm>> = {}, locale: 'en' | 'tr' = 'en') {
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  const onReset = vi.fn().mockResolvedValue(undefined);
+  render(
+    <IntlProvider locale={locale} messages={messagesFor(locale)}>
+      <DesignSystemProvider>
+        <SettingsForm view={view} onSave={onSave} onReset={onReset} {...props} />
+      </DesignSystemProvider>
+    </IntlProvider>,
+  );
+  return { onSave, onReset };
+}
+
+afterEach(cleanup);
+
+describe('settings form', () => {
+  it('opens with the config values and shows no ops limits', () => {
+    renderForm();
+    expect((screen.getByLabelText(/quality/i) as HTMLInputElement).value).toBe('60');
+    expect((screen.getByLabelText(/excluded folders/i) as HTMLInputElement).value).toBe('Logos');
+    expect(document.body.textContent).not.toMatch(/maxSync|heap|concurrency|delay/i);
+  });
+
+  it('saves only what the user edited', async () => {
+    const { onSave } = renderForm();
+    fireEvent.change(screen.getByLabelText(/quality/i), { target: { value: '35' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]![0]).toMatchObject({ quality: 35, excludedFolders: ['Logos'] });
+  });
+
+  it('offers "reset to default" only when a saved value overrides config', () => {
+    renderForm();
+    expect(screen.queryByRole('button', { name: /reset to default/i })).toBeNull();
+    cleanup();
+    const { onReset } = renderForm({ view: { ...view, overridden: ['quality'] } });
+    fireEvent.click(screen.getByRole('button', { name: /reset to default/i }));
+    expect(onReset).toHaveBeenCalled();
+  });
+
+  it('renders Turkish labels', () => {
+    renderForm({}, 'tr');
+    expect(screen.getByRole('button', { name: /kaydet/i })).toBeTruthy();
+  });
+});
+
+describe('plugin registration', () => {
+  it('adds a settings link guarded by the settings permission', () => {
+    const addSettingsLink = vi.fn();
+    admin.register({ addSettingsLink } as never);
+    expect(addSettingsLink).toHaveBeenCalledTimes(1);
+    const [section, link] = addSettingsLink.mock.calls[0]!;
+    expect(section).toBe('global');
+    expect(link.permissions).toEqual([{ action: 'plugin::webpify.settings', subject: null }]);
+  });
+
+  it('ships en and tr with identical keys, prefixed per locale', async () => {
+    expect(Object.keys(tr).sort()).toEqual(Object.keys(en).sort());
+    const trads = await admin.registerTrads({ locales: ['en', 'tr', 'de'] });
+    expect(trads.map((t: { locale: string }) => t.locale)).toEqual(['en', 'tr', 'de']);
+    expect(Object.keys(trads[0].data).every((k) => k.startsWith('webpify.'))).toBe(true);
+    expect(trads[2].data).toEqual({});
+  });
+});
