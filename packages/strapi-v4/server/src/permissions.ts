@@ -1,5 +1,7 @@
-/** Admin RBAC actions. Later tickets append (read, convert...) here. */
+/** Admin RBAC actions. Later tickets append here. */
 export const permissionActions = [
+  { section: 'plugins', displayName: 'Read', uid: 'read', pluginName: 'webpify' },
+  { section: 'plugins', displayName: 'Convert', uid: 'convert', pluginName: 'webpify' },
   { section: 'plugins', displayName: 'Settings', uid: 'settings', pluginName: 'webpify' },
 ];
 

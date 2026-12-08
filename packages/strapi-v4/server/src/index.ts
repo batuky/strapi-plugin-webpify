@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS, validateSettings } from './settings';
 import { installUploadHook } from './upload-hook';
-import { settingsController } from './controllers';
+import { candidatesController, jobsController, settingsController } from './controllers';
+import { contentTypes } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
 
@@ -12,7 +13,8 @@ export default {
       if (errors.length) throw new Error(`Invalid webpify config: ${errors.join('; ')}`);
     },
   },
-  controllers: { settings: settingsController },
+  contentTypes,
+  controllers: { settings: settingsController, candidates: candidatesController, jobs: jobsController },
   routes: { admin: adminRoutes },
   async register({ strapi }: { strapi: any }) {
     await strapi.admin.services.permission.actionProvider.registerMany(permissionActions);

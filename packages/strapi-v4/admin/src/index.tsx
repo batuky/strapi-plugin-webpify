@@ -13,6 +13,13 @@ const prefix = (data: Record<string, string>) =>
  */
 export default {
   register(app: any) {
+    app.addMenuLink({
+      to: `/plugins/${PLUGIN_ID}`,
+      icon: () => null,
+      intlLabel: { id: getTrad('bulk.menu'), defaultMessage: 'Bulk conversion' },
+      Component: () => import('./pages/BulkPage'),
+      permissions: PERMISSIONS.read,
+    });
     app.registerPlugin({ id: PLUGIN_ID, name: PLUGIN_ID, isReady: true });
   },
   bootstrap(app: any) {
