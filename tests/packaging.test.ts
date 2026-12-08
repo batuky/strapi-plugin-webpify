@@ -1,17 +1,35 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   PUBLISHED_PACKAGE_NAME,
   RELEASE_TRACKS,
   buildPublishManifest,
+  runNpmPackDryRun,
+  stageReleasePackage,
+  verifyBuiltBundles,
 } from '../scripts/release-packaging.mjs';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 function readJson(rel: string): Record<string, any> {
   return JSON.parse(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
 }
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe('Single npm name, dual major packaging (ADR-0001)', () => {
   it('publishes under the single name strapi-plugin-webpify', () => {
@@ -66,4 +84,73 @@ describe('Single npm name, dual major packaging (ADR-0001)', () => {
     expect(() => buildPublishManifest({ ...raw, version: '2.0.0' }, 'v4')).toThrow(/major/i);
     expect(() => buildPublishManifest(raw, 'v6' as never)).toThrow(/track/i);
   });
+
+  it('verifies compiled v4 and v5 bundles inline core cleanly without bundling Strapi or React peer dependencies', () => {
+    const v4Result = verifyBuiltBundles(path.join(REPO_ROOT, RELEASE_TRACKS.v4.packageDir), 'v4');
+    expect(v4Result.ok, v4Result.errors.join('\n')).toBe(true);
+    expect(v4Result.checkedFiles).toEqual(
+      expect.arrayContaining(['dist/server/index.js', 'dist/admin/index.js']),
+    );
+
+    const v5Result = verifyBuiltBundles(path.join(REPO_ROOT, RELEASE_TRACKS.v5.packageDir), 'v5');
+    expect(v5Result.ok, v5Result.errors.join('\n')).toBe(true);
+    expect(v5Result.checkedFiles).toEqual(
+      expect.arrayContaining([
+        'dist/server/index.js',
+        'dist/server/index.mjs',
+        'dist/admin/index.js',
+        'dist/admin/index.mjs',
+      ]),
+    );
+  });
+
+  it('stages both v4 (1.x) and v5 (2.x) release packages and produces clean npm pack --dry-run tarballs', () => {
+    for (const track of ['v4', 'v5'] as const) {
+      const stageDir = createTempDir(`webpify-pack-${track}-`);
+      const staged = stageReleasePackage({
+        repoRoot: REPO_ROOT,
+        track,
+        outDir: stageDir,
+      });
+
+      expect(staged.manifest.name).toBe(PUBLISHED_PACKAGE_NAME);
+      expect(fs.existsSync(path.join(stageDir, 'README.md'))).toBe(true);
+      expect(fs.existsSync(path.join(stageDir, 'LICENSE'))).toBe(true);
+
+      const tarball = runNpmPackDryRun(stageDir) as {
+        name: string;
+        version: string;
+        files: Array<{ path: string }>;
+      };
+
+      expect(tarball.name).toBe(PUBLISHED_PACKAGE_NAME);
+      const expectedMajor = track === 'v4' ? '1.' : '2.';
+      expect(tarball.version.startsWith(expectedMajor)).toBe(true);
+
+      const filePaths = tarball.files.map((f) => f.path);
+      expect(filePaths).toContain('package.json');
+      expect(filePaths).toContain('README.md');
+      expect(filePaths).toContain('LICENSE');
+
+      if (track === 'v4') {
+        expect(filePaths).toContain('strapi-server.js');
+        expect(filePaths).toContain('strapi-admin.js');
+        expect(filePaths).toContain('dist/server/index.js');
+        expect(filePaths).toContain('dist/server/index.d.ts');
+        expect(filePaths).toContain('dist/admin/index.js');
+      } else {
+        expect(filePaths).toContain('dist/server/index.js');
+        expect(filePaths).toContain('dist/server/index.mjs');
+        expect(filePaths).toContain('dist/server/index.d.ts');
+        expect(filePaths).toContain('dist/admin/index.js');
+        expect(filePaths).toContain('dist/admin/index.mjs');
+      }
+
+      // No source, tests, or config leaks
+      for (const filePath of filePaths) {
+        expect(filePath).not.toMatch(/^(server|admin|tests)\//);
+        expect(filePath).not.toMatch(/tsconfig|vitest|tsup/);
+      }
+    }
+  }, 30_000);
 });

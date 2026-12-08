@@ -7,8 +7,10 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
-    "test": "pnpm -r test && pnpm test:packaging",
-    "test:packaging": "vitest run tests/packaging.test.ts"
+    "test": "pnpm -r test && pnpm test:packaging && pnpm test:translations",
+    "test:packaging": "vitest run tests/packaging.test.ts",
+    "test:translations": "vitest run tests/translations.test.ts",
+    "pack:verify": "node scripts/stage-release.mjs --verify"
   },
   "devDependencies": {
     "tsup": "^8.5.0",
