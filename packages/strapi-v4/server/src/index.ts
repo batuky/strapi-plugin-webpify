@@ -1,10 +1,10 @@
-import type { BulkConversionJob } from '@strapi-plugin-webpify/core';
+import { ensurePairUniqueIndex, type BulkConversionJob } from '@strapi-plugin-webpify/core';
 import { createBulkJob } from './bulk';
 import { DEFAULT_SETTINGS, validateSettings } from './settings';
 import { installUploadHook } from './upload-hook';
 import { candidatesController, jobsController, settingsController } from './controllers';
 import { pairsController } from './pairs-controller';
-import { contentTypes, ensurePairUniqueIndex } from './content-types';
+import { contentTypes } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
 import { countUsages } from './usage';
@@ -37,7 +37,7 @@ export default {
     if (pending.length) await provider.registerMany(pending);
   },
   async bootstrap({ strapi }: { strapi: any }) {
-    await ensurePairUniqueIndex(strapi);
+    await ensurePairUniqueIndex(strapi.db.connection, { metadata: strapi.db.metadata });
     installUploadHook(strapi);
     void strapi.plugin('webpify').service('bulk').start();
   },

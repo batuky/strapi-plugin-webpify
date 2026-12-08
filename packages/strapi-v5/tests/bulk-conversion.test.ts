@@ -276,4 +276,43 @@ describe('bulk conversion job', () => {
       uploadService.upload = origUpload;
     }
   });
+
+  describe('core job module wiring', () => {
+    it('creates a job for one image, waits for completed, asserts a Pair exists, and returns unchanged view on control of finished job', async () => {
+      const o = await upload('smoke-one.png', await makePng(256, 256), 'image/png');
+      const started = await app.admin.post('/webpify/jobs', { fileIds: [o.id] });
+      expect(started.status).toBe(202);
+      expect(started.body.data).toMatchObject({
+        id: expect.any(Number),
+        counts: expect.any(Object),
+        items: expect.any(Array),
+      });
+
+      const id = started.body.data.id;
+      let finished: any;
+      for (let i = 0; i < 200; i++) {
+        const res = await app.admin.get(`/webpify/jobs/${id}`);
+        if (['completed', 'cancelled'].includes(res.body.data.status)) {
+          finished = res.body.data;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(finished).toBeTruthy();
+      expect(finished.status).toBe('completed');
+      expect(finished.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0, pending: 0 });
+
+      const pair = await app.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: o.id } });
+      expect(pair).toBeTruthy();
+      expect(pair.webpId).toBeTypeOf('number');
+
+      const afterCancel = await app.admin.post(`/webpify/jobs/${id}/cancel`);
+      expect(afterCancel.status).toBe(200);
+      expect(afterCancel.body.data).toEqual(finished);
+      const afterPause = await app.admin.post(`/webpify/jobs/${id}/pause`);
+      expect(afterPause.status).toBe(200);
+      expect(afterPause.body.data).toEqual(finished);
+      expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
+    });
+  });
 });

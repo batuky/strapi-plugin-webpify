@@ -19,17 +19,29 @@ export type {
   WebpifyContentTypes,
 } from './schemas';
 
-export { createBulkConversionJob, DEFAULT_JOB_SETTINGS, DEFAULT_JOB_TABLES } from './bulk-job';
+export {
+  createBulkConversionJob,
+  createLazyBulkConversionJob,
+  DEFAULT_JOB_SETTINGS,
+  DEFAULT_JOB_TABLES,
+  ensurePairUniqueIndex,
+  normalizeMemoryProbe,
+  resolveBulkJobTables,
+} from './bulk-job';
 export type {
   BulkConversionJob,
   BulkConversionJobOptions,
   BulkJobSettings,
   BulkJobTables,
+  EnsurePairUniqueIndexOptions,
   JobClock,
   JobControlAction,
   JobCounts,
   JobItemView,
   JobView,
+  LazyBulkConversionJobOptions,
+  TableMetadataEntry,
+  TableMetadataPort,
 } from './bulk-job';
 
 export { createJobRunner } from './runner';

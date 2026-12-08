@@ -3,8 +3,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createBulkConversionJob,
   createContentTypes,
+  createLazyBulkConversionJob,
   DEFAULT_JOB_SETTINGS,
   DEFAULT_JOB_TABLES,
+  ensurePairUniqueIndex,
+  JOB_ITEM_UID,
+  JOB_UID,
+  LOCK_UID,
+  normalizeMemoryProbe,
+  PAIR_UID,
+  resolveBulkJobTables,
   type BulkConversionJob,
   type BulkConversionJobOptions,
   type ContentTypeSchema,
@@ -1362,6 +1370,195 @@ describe('Bulk conversion job module', () => {
         const viewAfterCancel = await pod2.control(jobId, 'cancel');
         expect(probe.fired()).toBe(true);
         expect(viewAfterCancel?.status).toBe('completed');
+      }
+    });
+  });
+
+  describe('ensurePairUniqueIndex', () => {
+    it('enforces at most one Pair per Original at the database level', async () => {
+      const db = knex({
+        client: 'better-sqlite3',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      });
+      try {
+        // Create webpify_pairs without a SQL unique constraint (matching Strapi's table creation).
+        await db.schema.createTable('webpify_pairs', (t) => {
+          t.increments('id').primary();
+          t.integer('original_id').notNullable();
+          t.integer('webp_id').notNullable();
+        });
+
+        await ensurePairUniqueIndex(db);
+        // Calling a second time must be idempotent.
+        await ensurePairUniqueIndex(db);
+
+        await db('webpify_pairs').insert({ original_id: 42, webp_id: 100 });
+        await expect(db('webpify_pairs').insert({ original_id: 42, webp_id: 101 })).rejects.toThrow();
+
+        const rows = await db('webpify_pairs').where({ original_id: 42 });
+        expect(rows).toHaveLength(1);
+      } finally {
+        await db.destroy();
+      }
+    });
+
+    it('resolves custom table and column names from a metadata port', async () => {
+      const db = knex({
+        client: 'better-sqlite3',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      });
+      try {
+        await db.schema.createTable('custom_pairs', (t) => {
+          t.increments('id').primary();
+          t.integer('orig_ref').notNullable();
+          t.integer('webp_ref').notNullable();
+        });
+
+        const metadata = {
+          get: (uid: string) =>
+            uid === PAIR_UID
+              ? { tableName: 'custom_pairs', attributes: { originalId: { columnName: 'orig_ref' } } }
+              : undefined,
+        };
+
+        await ensurePairUniqueIndex(db, { metadata });
+        await db('custom_pairs').insert({ orig_ref: 7, webp_ref: 8 });
+        await expect(db('custom_pairs').insert({ orig_ref: 7, webp_ref: 9 })).rejects.toThrow();
+      } finally {
+        await db.destroy();
+      }
+    });
+  });
+
+  describe('normalizeMemoryProbe', () => {
+    it('accepts a function or { read } object and falls back to v8 heap stats on invalid readings', () => {
+      const fnProbe = normalizeMemoryProbe(() => ({ used: 123, limit: 1000 }));
+      expect(fnProbe.read()).toEqual({ used: 123, limit: 1000 });
+
+      const objProbe = normalizeMemoryProbe({ read: () => ({ used: 456, limit: 2000 }) });
+      expect(objProbe.read()).toEqual({ used: 456, limit: 2000 });
+
+      for (const bad of [
+        undefined,
+        null,
+        42,
+        {},
+        () => undefined,
+        () => ({ used: 100, limit: 0 }),
+        () => ({ used: 100, limit: -5 }),
+        { read: () => ({ used: 'bad', limit: 100 }) },
+      ]) {
+        const reading = normalizeMemoryProbe(bad).read();
+        expect(reading.used).toBeGreaterThan(0);
+        expect(reading.limit).toBeGreaterThan(0);
+      }
+    });
+  });
+
+  describe('resolveBulkJobTables', () => {
+    it('resolves table and column names from a metadata port with snake_case fallbacks', () => {
+      const metadata = {
+        get: (uid: string) => {
+          if (uid === JOB_UID) {
+            return {
+              tableName: 'custom_jobs',
+              attributes: { pauseReason: { columnName: 'pause_why' } },
+            };
+          }
+          if (uid === JOB_ITEM_UID) {
+            return { tableName: 'custom_items', attributes: {} };
+          }
+          if (uid === LOCK_UID) {
+            return {
+              tableName: 'custom_locks',
+              attributes: { ownerId: { columnName: 'holder' } },
+            };
+          }
+          if (uid === 'plugin::upload.file') {
+            return { tableName: 'upload_files', attributes: { name: { columnName: 'filename' } } };
+          }
+          return undefined;
+        },
+      };
+
+      expect(resolveBulkJobTables(metadata, { fileUid: 'plugin::upload.file' })).toEqual({
+        jobs: {
+          table: 'custom_jobs',
+          columns: { id: 'id', status: 'status', pauseReason: 'pause_why', params: 'params' },
+        },
+        jobItems: {
+          table: 'custom_items',
+          columns: { id: 'id', jobId: 'job_id', fileId: 'file_id', status: 'status', reason: 'reason' },
+        },
+        locks: {
+          table: 'custom_locks',
+          columns: { name: 'name', ownerId: 'holder', heartbeatAt: 'heartbeat_at', expiresAt: 'expires_at' },
+        },
+        files: {
+          table: 'upload_files',
+          columns: { id: 'id', name: 'filename' },
+        },
+      });
+    });
+  });
+
+  describe('createLazyBulkConversionJob', () => {
+    it('defers instantiation until first call, is a no-op on stop() before init, and normalizes memoryProbe', async () => {
+      const db = knex({
+        client: 'better-sqlite3',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      });
+      try {
+        await createTablesFromSchemas(db);
+        const clock = new FakeClock();
+        let knexCalls = 0;
+        let metaCalls = 0;
+        const metadata = {
+          get: (uid: string) => {
+            if (uid === JOB_UID) return { tableName: 'webpify_jobs' };
+            if (uid === JOB_ITEM_UID) return { tableName: 'webpify_job_items' };
+            if (uid === LOCK_UID) return { tableName: 'webpify_locks' };
+            return undefined;
+          },
+        };
+
+        const lazy = createLazyBulkConversionJob({
+          getKnex: () => {
+            knexCalls++;
+            return db;
+          },
+          getMetadata: () => {
+            metaCalls++;
+            return metadata;
+          },
+          processItem: async () => ({ status: 'done' }),
+          isCandidate: () => true,
+          settings: { delayBetweenFilesMs: 0 },
+          clock,
+          // Returns undefined like v4's test config when no override is active -> falls back to v8.
+          getMemoryProbe: () => () => undefined,
+        });
+
+        // stop() before any other call must not instantiate.
+        await lazy.stop();
+        expect(knexCalls).toBe(0);
+        expect(metaCalls).toBe(0);
+
+        const jobId = await lazy.create([1, 2]);
+        expect(knexCalls).toBe(1);
+        expect(metaCalls).toBe(1);
+
+        const view = await waitForView(lazy, jobId, clock, (v) => v.status === 'completed');
+        expect(view.counts).toEqual({ total: 2, pending: 0, done: 2, skipped: 0, failed: 0 });
+        expect(knexCalls).toBe(1);
+        expect(metaCalls).toBe(1);
+
+        await lazy.stop();
+      } finally {
+        await db.destroy();
       }
     });
   });

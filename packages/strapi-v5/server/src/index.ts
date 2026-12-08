@@ -1,7 +1,7 @@
-import type { BulkConversionJob } from '@strapi-plugin-webpify/core';
+import { ensurePairUniqueIndex, type BulkConversionJob } from '@strapi-plugin-webpify/core';
 import { createBulkJob } from './bulk';
 import { allCandidateIds, listCandidates, parseFilter, parsePage } from './candidates';
-import { contentTypes, ensurePairUniqueIndex } from './content-types';
+import { contentTypes } from './content-types';
 import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair } from './pairs';
 import {
   DEFAULT_SETTINGS,
@@ -32,7 +32,7 @@ export default {
     );
   },
   async bootstrap({ strapi }: { strapi: any }) {
-    await ensurePairUniqueIndex(strapi);
+    await ensurePairUniqueIndex(strapi.db.connection, { metadata: strapi.db.metadata });
     installUploadHook(strapi);
     void strapi.plugin('webpify').service('bulk').start();
   },

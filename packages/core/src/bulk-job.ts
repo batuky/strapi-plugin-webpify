@@ -13,6 +13,7 @@ import {
   type MemoryProbe,
   type PauseReason,
 } from './runner';
+import { JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
 
 export interface BulkJobSettings {
   concurrency: number;
@@ -171,6 +172,37 @@ const defaultMemoryProbe: MemoryProbe = {
   },
 };
 
+/**
+ * Normalises a user/adapter-supplied memory probe (either a function or an object
+ * with `.read()`) and falls back to `v8.getHeapStatistics()` when missing or when a
+ * reading is invalid (`used`/`limit` not finite numbers or `limit <= 0`).
+ */
+export function normalizeMemoryProbe(input: unknown): MemoryProbe {
+  const readInjected =
+    typeof input === 'function'
+      ? () => (input as () => unknown)()
+      : input && typeof (input as { read?: unknown }).read === 'function'
+        ? () => (input as { read: () => unknown }).read()
+        : undefined;
+  if (!readInjected) return defaultMemoryProbe;
+  return {
+    read() {
+      const reading = readInjected() as { used?: unknown; limit?: unknown } | null | undefined;
+      if (
+        reading &&
+        typeof reading.used === 'number' &&
+        typeof reading.limit === 'number' &&
+        Number.isFinite(reading.used) &&
+        Number.isFinite(reading.limit) &&
+        reading.limit > 0
+      ) {
+        return { used: reading.used, limit: reading.limit };
+      }
+      return defaultMemoryProbe.read();
+    },
+  };
+}
+
 interface ResolvedTables {
   jobs: { table: string; id: string; status: string; pauseReason: string; params: string };
   jobItems: { table: string; id: string; jobId: string; fileId: string; status: string; reason: string };
@@ -212,6 +244,21 @@ function resolveTables(tables: BulkJobTables): ResolvedTables {
   };
 }
 
+export interface TableMetadataEntry {
+  tableName: string;
+  attributes?: Record<string, { columnName?: string } | undefined>;
+}
+
+export interface TableMetadataPort {
+  get(uid: string): TableMetadataEntry | undefined;
+}
+
+export interface EnsurePairUniqueIndexOptions {
+  table?: string;
+  originalIdColumn?: string;
+  metadata?: TableMetadataPort;
+}
+
 const indexedLocks = new WeakSet<object>();
 
 async function ensureLockUniqueIndex(knex: Knex, lockTable: ResolvedTables['locks']): Promise<void> {
@@ -224,6 +271,27 @@ async function ensureLockUniqueIndex(knex: Knex, lockTable: ResolvedTables['lock
     /* index already exists */
   }
   indexedLocks.add(knex);
+}
+
+/**
+ * Ensures a real DB-level unique index on `webpify_pairs(original_id)` so inserting
+ * a second Pair for the same Original is rejected by the database.
+ */
+export async function ensurePairUniqueIndex(
+  knex: Knex,
+  opts: EnsurePairUniqueIndexOptions = {},
+): Promise<void> {
+  const meta = opts.metadata?.get(PAIR_UID);
+  const table = opts.table ?? meta?.tableName ?? 'webpify_pairs';
+  const originalIdCol =
+    opts.originalIdColumn ?? meta?.attributes?.originalId?.columnName ?? 'original_id';
+  try {
+    await knex.schema.alterTable(table, (t) => {
+      t.unique([originalIdCol], { indexName: `${table}_${originalIdCol}_uidx` });
+    });
+  } catch {
+    /* index already exists */
+  }
 }
 
 interface InternalLock extends JobLock {
@@ -326,7 +394,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
   const { knex, processItem, isCandidate, onError } = opts;
   const tables = resolveTables(opts.tables);
   const clock = opts.clock ?? realClock;
-  const memoryProbe = opts.memoryProbe ?? defaultMemoryProbe;
+  const memoryProbe = normalizeMemoryProbe(opts.memoryProbe);
   const ownerId = opts.ownerId ?? crypto.randomUUID();
   const lockName = opts.lockName ?? DEFAULT_LOCK_NAME;
 
@@ -706,5 +774,114 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
         await current.done;
       }
     },
+  };
+}
+
+/**
+ * Resolves `BulkJobTables` from a Strapi-agnostic metadata port using the shared
+ * content-type UIDs defined in core, falling back to standard snake_case columns.
+ */
+export function resolveBulkJobTables(
+  metadata: TableMetadataPort,
+  opts: { fileUid?: string } = {},
+): BulkJobTables {
+  const tableOf = (uid: string, fallback: string): string => metadata.get(uid)?.tableName ?? fallback;
+  const colOf = (uid: string, attr: string, fallback: string): string =>
+    metadata.get(uid)?.attributes?.[attr]?.columnName ?? fallback;
+
+  const tables: BulkJobTables = {
+    jobs: {
+      table: tableOf(JOB_UID, 'webpify_jobs'),
+      columns: {
+        id: colOf(JOB_UID, 'id', 'id'),
+        status: colOf(JOB_UID, 'status', 'status'),
+        pauseReason: colOf(JOB_UID, 'pauseReason', 'pause_reason'),
+        params: colOf(JOB_UID, 'params', 'params'),
+      },
+    },
+    jobItems: {
+      table: tableOf(JOB_ITEM_UID, 'webpify_job_items'),
+      columns: {
+        id: colOf(JOB_ITEM_UID, 'id', 'id'),
+        jobId: colOf(JOB_ITEM_UID, 'jobId', 'job_id'),
+        fileId: colOf(JOB_ITEM_UID, 'fileId', 'file_id'),
+        status: colOf(JOB_ITEM_UID, 'status', 'status'),
+        reason: colOf(JOB_ITEM_UID, 'reason', 'reason'),
+      },
+    },
+    locks: {
+      table: tableOf(LOCK_UID, 'webpify_locks'),
+      columns: {
+        name: colOf(LOCK_UID, 'name', 'name'),
+        ownerId: colOf(LOCK_UID, 'ownerId', 'owner_id'),
+        heartbeatAt: colOf(LOCK_UID, 'heartbeatAt', 'heartbeat_at'),
+        expiresAt: colOf(LOCK_UID, 'expiresAt', 'expires_at'),
+      },
+    },
+  };
+
+  if (opts.fileUid && metadata.get(opts.fileUid)) {
+    tables.files = {
+      table: tableOf(opts.fileUid, 'files'),
+      columns: {
+        id: colOf(opts.fileUid, 'id', 'id'),
+        name: colOf(opts.fileUid, 'name', 'name'),
+      },
+    };
+  }
+
+  return tables;
+}
+
+export interface LazyBulkConversionJobOptions {
+  getKnex: () => Knex;
+  getMetadata: () => TableMetadataPort;
+  fileUid?: string;
+  processItem(fileId: number, jobId: number): Promise<ItemOutcome>;
+  isCandidate(fileId: number): Promise<boolean> | boolean;
+  settings?: BulkConversionJobOptions['settings'];
+  clock?: JobClock;
+  getMemoryProbe?: () => unknown;
+  ownerId?: string;
+  lockName?: string;
+  logError?: (message: string) => void;
+}
+
+/**
+ * Lazy-singleton wrapper around `createBulkConversionJob` for adapters whose DB
+ * connection and table metadata are only ready after plugin registration.
+ */
+export function createLazyBulkConversionJob(opts: LazyBulkConversionJobOptions): BulkConversionJob {
+  let instance: BulkConversionJob | null = null;
+  const get = (): BulkConversionJob => {
+    if (!instance) {
+      instance = createBulkConversionJob({
+        knex: opts.getKnex(),
+        tables: resolveBulkJobTables(opts.getMetadata(), { fileUid: opts.fileUid }),
+        processItem: opts.processItem,
+        isCandidate: opts.isCandidate,
+        settings: opts.settings,
+        clock: opts.clock,
+        memoryProbe: normalizeMemoryProbe(opts.getMemoryProbe?.()),
+        ownerId: opts.ownerId,
+        lockName: opts.lockName,
+        onError: opts.logError
+          ? (jobId, err) => {
+              const message = err instanceof Error ? err.message : String(err);
+              opts.logError!(`[webpify] job ${jobId} crashed: ${message}`);
+            }
+          : undefined,
+      });
+    }
+    return instance;
+  };
+
+  return {
+    create: (fileIds, params) => get().create(fileIds, params),
+    control: (jobId, action) => get().control(jobId, action),
+    view: (jobId) => get().view(jobId),
+    list: (limit) => get().list(limit),
+    start: () => get().start(),
+    stop: (stopOpts) => (instance ? instance.stop(stopOpts) : Promise.resolve()),
   };
 }
