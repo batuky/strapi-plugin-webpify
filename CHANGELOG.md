@@ -2,6 +2,21 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **Unified bulk conversion job in core:** Moved the Bulk conversion job (job store, heartbeat lock, pause/resume/cancel, heap pause, scheduling, and restart recovery) into `@strapi-plugin-webpify/core` behind a knex port (`ADR-0006`) so Strapi v4 and v5 share one implementation.
+- **Control on finished jobs:** `POST /webpify/jobs/:id/{pause,resume,cancel}` on a `completed` or `cancelled` job now returns `200` with the unchanged job view in both versions (previously `409` in Strapi v4).
+- **Lock and scheduling settings:** Removed `jobPollMs` from Strapi v4 in favour of event-driven scheduling with retry; unified lock defaults to `lockTtlMs: 30000`, `lockHeartbeatMs: 10000`, and `lockRetryMs: 15000` in both versions (previously `60000`/`15000` in v4 and `lockRetryMs: 1000` in v5).
+- **Unified Pair schema:** Renamed `usageCount` to `migratedUsageCount` and unified `jobId`, `originalBytes`, and `webpBytes` across v4 and v5.
+- **Empty Candidate job creation:** Creating a bulk conversion job when no Candidates match now creates an empty job (`202`) in both versions instead of returning `400` in Strapi v4.
+
+### Fixed
+
+- **Cross-pod job control and lock-loss handover:** Pause, resume, and cancel sent to any pod now propagate to the running pod within one file, final status writes never overwrite `cancelled` or user-`paused`, and a pod that loses its DB lock stops without writing a final status so another pod can take over cleanly.
+- **At most one Pair per Original:** Enforced a database-level unique index on `webpify_pairs(original_id)` in both versions; a competing attempt skips with reason `paired` and removes its duplicate WebP copy.
+
 ## v4 `1.0.0` / v5 `2.0.0`
 
 Initial releases of `strapi-plugin-webpify` for Strapi v4 (`1.0.0`) and Strapi v5 (`2.0.0`).

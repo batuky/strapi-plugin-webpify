@@ -11,6 +11,39 @@ export type {
   SkippedResult,
 } from './convert';
 
+export { createContentTypes, JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
+export type {
+  ContentTypeAttribute,
+  ContentTypeDefinition,
+  ContentTypeSchema,
+  WebpifyContentTypes,
+} from './schemas';
+
+export {
+  createBulkConversionJob,
+  createLazyBulkConversionJob,
+  DEFAULT_JOB_SETTINGS,
+  DEFAULT_JOB_TABLES,
+  ensurePairUniqueIndex,
+  normalizeMemoryProbe,
+  resolveBulkJobTables,
+} from './bulk-job';
+export type {
+  BulkConversionJob,
+  BulkConversionJobOptions,
+  BulkJobSettings,
+  BulkJobTables,
+  EnsurePairUniqueIndexOptions,
+  JobClock,
+  JobControlAction,
+  JobCounts,
+  JobItemView,
+  JobView,
+  LazyBulkConversionJobOptions,
+  TableMetadataEntry,
+  TableMetadataPort,
+} from './bulk-job';
+
 export { createJobRunner } from './runner';
 export type {
   Clock,

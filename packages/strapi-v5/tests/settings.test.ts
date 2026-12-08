@@ -107,6 +107,15 @@ describe('settings page API', () => {
     }
     expect((await app.admin.get(URL_)).body.data.overridden).toEqual([]);
   });
+
+  it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
+    expect(app.strapi.server.httpServer.listening).toBe(true);
+    const responses = await Promise.all([
+      ...Array.from({ length: 10 }, () => app.admin.get(URL_)),
+      ...Array.from({ length: 10 }, (_, i) => new Promise((r) => setTimeout(r, i * 2)).then(() => app.admin.get(URL_))),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual(Array(20).fill(200));
+  });
 });
 
 describe('config validation', () => {

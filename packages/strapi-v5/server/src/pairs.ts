@@ -22,6 +22,12 @@ export interface PairFileView {
 
 export interface PairView {
   id: number;
+  originalId: number;
+  webpId: number;
+  jobId: number | null;
+  originalBytes: number | null;
+  webpBytes: number | null;
+  migratedUsageCount: number;
   original: PairFileView;
   webp: PairFileView;
   originalStillInUse: boolean;
@@ -91,6 +97,12 @@ export async function listPairs(strapi: any, { page, pageSize }: Page) {
     });
     data.push({
       id: p.id,
+      originalId: p.originalId,
+      webpId: p.webpId,
+      jobId: p.jobId ?? null,
+      originalBytes: p.originalBytes != null ? Number(p.originalBytes) : null,
+      webpBytes: p.webpBytes != null ? Number(p.webpBytes) : null,
+      migratedUsageCount: Number(p.migratedUsageCount ?? 0),
       original,
       webp,
       originalStillInUse: origUsage > 0,
@@ -248,7 +260,7 @@ export async function remigratePair(strapi: any, pairId: number): Promise<Migrat
     if (moved > 0) {
       await strapi.db.query(PAIR_UID).update({
         where: { id: pair.id },
-        data: { usageCount: Number(pair.usageCount ?? 0) + moved },
+        data: { migratedUsageCount: Number(pair.migratedUsageCount ?? 0) + moved },
       });
     }
     return mergeUsageEntries(mediaEntries, textEntries);

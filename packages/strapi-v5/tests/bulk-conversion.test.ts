@@ -177,6 +177,13 @@ describe('bulk conversion job', () => {
     expect((await reader.get(`/webpify/jobs/${started.body.data.id}`)).status).toBe(200);
     expect((await reader.get('/webpify/jobs')).status).toBe(200);
     expect((await convertOnly.get('/webpify/jobs')).status).toBe(403);
+
+    // Control routes wire to the core module: finished job returns 200 view, unknown returns 404.
+    const finished = await runJob({ fileIds: [] });
+    const afterCancel = await app.admin.post(`/webpify/jobs/${finished.id}/cancel`);
+    expect(afterCancel.status).toBe(200);
+    expect(afterCancel.body.data.status).toBe('completed');
+    expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
   });
 
   it('does not enforce sync upload thresholds (maxSyncMB / maxSyncMegapixels) during bulk conversion and sanitizes filenames', async () => {
@@ -197,5 +204,115 @@ describe('bulk conversion job', () => {
       app.strapi.config.set('plugin::webpify.maxSyncMB', prevMB);
       app.strapi.config.set('plugin::webpify.maxSyncMegapixels', prevMP);
     }
+  });
+
+  it('records run-time skip reasons (not-candidate and missing) when files change after job creation', async () => {
+    const skipFolderId = (await app.admin.createFolder('SkipMe')).body.data.id;
+    const png = await makePng(256, 256);
+    const first = await upload('rt-first.png', png, 'image/png');
+    const excluded = await upload('rt-excluded.png', png, 'image/png', { folder: skipFolderId });
+    const deleted = await upload('rt-deleted.png', png, 'image/png');
+
+    const prevHook = app.strapi.config.get('plugin::webpify.afterMigrate');
+    app.strapi.config.set('plugin::webpify.afterMigrate', async (payload: any) => {
+      if (payload.pair.originalId === first.id) {
+        await app.admin.put('/webpify/settings', { excludedFolders: ['SkipMe'] });
+        await app.strapi.plugin('upload').service('upload').remove(deleted);
+      }
+      if (typeof prevHook === 'function') await prevHook(payload);
+    });
+
+    try {
+      const job = await runJob({ fileIds: [first.id, excluded.id, deleted.id] });
+      expect(job.counts).toMatchObject({ total: 3, done: 1, skipped: 2, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === first.id)).toMatchObject({ status: 'done' });
+      expect(job.items.find((i: any) => i.fileId === excluded.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'not-candidate',
+      });
+      expect(job.items.find((i: any) => i.fileId === deleted.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'missing',
+      });
+    } finally {
+      app.strapi.config.set('plugin::webpify.afterMigrate', prevHook);
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  it('skips as paired and cleans up the duplicate WebP copy when a competing Pair wins the unique-index race', async () => {
+    const raced = await upload('race-dup.png', await makePng(256, 256), 'image/png');
+    const filesBefore = (await app.files()).length;
+
+    const uploadService = app.strapi.plugin('upload').service('upload');
+    const origUpload = uploadService.upload.bind(uploadService);
+    let injected = false;
+    uploadService.upload = async (args: any) => {
+      const created = await origUpload(args);
+      if (!injected && args?.data?.fileInfo?.name === 'race-dup.webp') {
+        injected = true;
+        // Simulate another pod inserting the Pair after migrateFile's initial check and before its Pair insert.
+        await app.strapi.db.query('plugin::webpify.pair').create({
+          data: { originalId: raced.id, webpId: 999999, migratedUsageCount: 0 },
+        });
+      }
+      return created;
+    };
+
+    try {
+      const job = await runJob({ fileIds: [raced.id] });
+      expect(injected).toBe(true);
+      expect(job.counts).toMatchObject({ total: 1, done: 0, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items).toEqual([
+        expect.objectContaining({ fileId: raced.id, status: 'skipped', reason: 'paired' }),
+      ]);
+
+      const pairs = await app.strapi.db.query('plugin::webpify.pair').findMany({ where: { originalId: raced.id } });
+      expect(pairs).toHaveLength(1);
+      expect(pairs[0].webpId).toBe(999999);
+      // The duplicate WebP copy created by this pod was removed on rollback.
+      expect((await app.files()).length).toBe(filesBefore);
+    } finally {
+      uploadService.upload = origUpload;
+    }
+  });
+
+  describe('core job module wiring', () => {
+    it('creates a job for one image, waits for completed, asserts a Pair exists, and returns unchanged view on control of finished job', async () => {
+      const o = await upload('smoke-one.png', await makePng(256, 256), 'image/png');
+      const started = await app.admin.post('/webpify/jobs', { fileIds: [o.id] });
+      expect(started.status).toBe(202);
+      expect(started.body.data).toMatchObject({
+        id: expect.any(Number),
+        counts: expect.any(Object),
+        items: expect.any(Array),
+      });
+
+      const id = started.body.data.id;
+      let finished: any;
+      for (let i = 0; i < 200; i++) {
+        const res = await app.admin.get(`/webpify/jobs/${id}`);
+        if (['completed', 'cancelled'].includes(res.body.data.status)) {
+          finished = res.body.data;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(finished).toBeTruthy();
+      expect(finished.status).toBe('completed');
+      expect(finished.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0, pending: 0 });
+
+      const pair = await app.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: o.id } });
+      expect(pair).toBeTruthy();
+      expect(pair.webpId).toBeTypeOf('number');
+
+      const afterCancel = await app.admin.post(`/webpify/jobs/${id}/cancel`);
+      expect(afterCancel.status).toBe(200);
+      expect(afterCancel.body.data).toEqual(finished);
+      const afterPause = await app.admin.post(`/webpify/jobs/${id}/pause`);
+      expect(afterPause.status).toBe(200);
+      expect(afterPause.body.data).toEqual(finished);
+      expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
+    });
   });
 });

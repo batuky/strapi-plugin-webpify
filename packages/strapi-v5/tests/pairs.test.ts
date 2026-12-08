@@ -53,13 +53,20 @@ describe('pairs view, delete, revert, and re-migrate', () => {
       status: 'draft',
     });
 
-    await runJob({ fileIds: [hero.id] });
+    const job = await runJob({ fileIds: [hero.id] });
 
     // Without deleteWarning hook -> deleteWarning is null.
     const res = await app.admin.get('/webpify/pairs');
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(1);
     const pair = res.body.data[0];
+    expect(pair.originalId).toBe(hero.id);
+    expect(pair.webpId).toBe(pair.webp.id);
+    expect(pair.jobId).toBe(job.id);
+    expect(pair.originalBytes).toBe((await app.readUpload(hero.url)).length);
+    expect(pair.webpBytes).toBeGreaterThan(0);
+    expect(pair.webpBytes).toBeLessThan(pair.originalBytes);
+    expect(pair.migratedUsageCount).toBe(2);
     expect(pair.original).toMatchObject({
       id: hero.id,
       name: 'hero.png',
@@ -265,5 +272,17 @@ describe('pairs view, delete, revert, and re-migrate', () => {
     expect((await readOnly.post('/webpify/pairs/delete', { fileIds: [pair.original.id] })).status).toBe(403);
     expect((await readOnly.post(`/webpify/pairs/${pair.id}/revert`)).status).toBe(403);
     expect((await readOnly.post(`/webpify/pairs/${pair.id}/remigrate`)).status).toBe(403);
+  });
+
+  it('rejects inserting a second Pair for the same Original at the database level', async () => {
+    const png = await makePng(128, 128);
+    const orig = await upload('dup-orig.png', png, 'image/png');
+    await runJob({ fileIds: [orig.id] });
+
+    await expect(
+      app.strapi.db.query('plugin::webpify.pair').create({
+        data: { originalId: orig.id, webpId: orig.id + 9999 },
+      }),
+    ).rejects.toThrow();
   });
 });

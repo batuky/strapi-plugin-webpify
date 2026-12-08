@@ -20,8 +20,8 @@ export interface WebpifySettings {
   lockTtlMs: number;
   /** Interval at which the owning pod renews its DB lock heartbeat (ms). */
   lockHeartbeatMs: number;
-  /** Interval at which pods poll for queued/abandoned jobs (ms). */
-  jobPollMs: number;
+  /** Interval at which pods retry DB lock acquisition (ms). */
+  lockRetryMs: number;
 }
 
 export const DEFAULT_SETTINGS: WebpifySettings = {
@@ -36,9 +36,9 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   heapPauseRatio: 0.7,
   heapResumeRatio: 0.5,
   heapPollMs: 1000,
-  lockTtlMs: 60_000,
-  lockHeartbeatMs: 15_000,
-  jobPollMs: 5_000,
+  lockTtlMs: 30_000,
+  lockHeartbeatMs: 10_000,
+  lockRetryMs: 15_000,
 };
 
 /** Fields an admin may override from the settings page (stored in the plugin store). */
@@ -79,7 +79,7 @@ export function validateSettings(input: Record<string, unknown>): string[] {
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
     errors.push('excludedFolders must be an array of folder ids or names');
   }
-  for (const k of ['maxSyncMB', 'maxSyncMegapixels', 'heapPollMs', 'lockTtlMs', 'lockHeartbeatMs', 'jobPollMs']) {
+  for (const k of ['maxSyncMB', 'maxSyncMegapixels', 'heapPollMs', 'lockTtlMs', 'lockHeartbeatMs', 'lockRetryMs']) {
     const v = input[k];
     if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v > 0)) {
       errors.push(`${k} must be a positive number`);

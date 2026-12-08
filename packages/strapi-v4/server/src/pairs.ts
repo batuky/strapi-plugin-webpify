@@ -32,6 +32,7 @@ export interface PairView {
   jobId: number | null;
   originalBytes: number | null;
   webpBytes: number | null;
+  migratedUsageCount: number;
   original: PairFileView | null;
   webp: PairFileView | null;
   stillInUse: boolean;
@@ -101,6 +102,7 @@ export async function listPairs(strapi: any, { page, pageSize }: PairsPage) {
       jobId: row.jobId ?? null,
       originalBytes: row.originalBytes != null ? Number(row.originalBytes) : null,
       webpBytes: row.webpBytes != null ? Number(row.webpBytes) : null,
+      migratedUsageCount: Number(row.migratedUsageCount ?? 0),
       original,
       webp,
       stillInUse: Boolean(original && original.usages.total > 0),
@@ -183,7 +185,7 @@ async function loadPairAndFiles(strapi: any, pairId: number) {
     webpId: row.webpId,
     jobId: row.jobId ?? null,
   };
-  return { pair, original, webp };
+  return { pair, original, webp, migratedUsageCount: Number(row.migratedUsageCount ?? 0) };
 }
 
 /**
@@ -221,7 +223,7 @@ export async function revertPair(strapi: any, pairId: number): Promise<Migration
  * `webpify.migrated` with `direction: 'forward'`.
  */
 export async function remigratePair(strapi: any, pairId: number): Promise<MigrationReport> {
-  const { pair, original, webp } = await loadPairAndFiles(strapi, pairId);
+  const { pair, original, webp, migratedUsageCount } = await loadPairAndFiles(strapi, pairId);
 
   let moved: Awaited<ReturnType<typeof moveUsages>> = [];
   let textChanged: Awaited<ReturnType<typeof rewriteTextUsages>> = [];
@@ -229,6 +231,13 @@ export async function remigratePair(strapi: any, pairId: number): Promise<Migrat
   await strapi.db.transaction(async ({ trx }: { trx: any }) => {
     moved = await moveUsages(strapi, trx, original.id, webp.id);
     textChanged = await rewriteTextUsages(strapi, trx, buildUrlMap(original, webp));
+    const totalMoved = moved.length + textChanged.length;
+    if (totalMoved > 0) {
+      await strapi.db.query(PAIR_UID).update({
+        where: { id: pair.id },
+        data: { migratedUsageCount: migratedUsageCount + totalMoved },
+      });
+    }
   });
 
   const report: MigrationReport = {

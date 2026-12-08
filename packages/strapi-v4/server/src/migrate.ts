@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildUrlMap, convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { rewriteTextUsages } from './text-urls';
@@ -51,6 +52,7 @@ export async function migrateFile(
   if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
     return { status: 'skipped', reason: 'paired' };
   }
+  if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
   const result = await convertImage(await readOriginal(strapi, original), {
@@ -95,18 +97,23 @@ export async function migrateFile(
     await strapi.db.transaction(async ({ trx }: { trx: any }) => {
       moved = await moveUsages(strapi, trx, original.id, copy.id);
       textChanged = await rewriteTextUsages(strapi, trx, buildUrlMap(original, copy));
+      const migratedUsageCount = moved.length + textChanged.length;
       pair = await strapi.db.query(PAIR_UID).create({
         data: {
           originalId: original.id,
           webpId: copy.id,
           jobId,
-          originalBytes: Math.round(original.size * 1000),
+          originalBytes: result.originalBytes,
           webpBytes: result.bytes,
+          migratedUsageCount,
         },
       });
     });
   } catch (err) {
     await uploadService.remove(copy).catch((e: unknown) => strapi.log.error(`[webpify] cleanup failed: ${e}`));
+    if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
+      return { status: 'skipped', reason: 'paired' };
+    }
     throw err;
   }
 

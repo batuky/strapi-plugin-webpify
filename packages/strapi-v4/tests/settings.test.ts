@@ -96,10 +96,30 @@ describe('settings API', () => {
     const denied = await t.createLimitedAdmin([], 'noupload@example.com');
     expect((await t.agent.get('/webpify/upload-defaults').set(auth(denied))).status).toBe(403);
   });
+
+  it('uses unified lock defaults (30s / 10s / 15s) and removes jobPollMs', () => {
+    const cfg = t.strapi.config.get('plugin.webpify');
+    expect(cfg).toMatchObject({
+      lockTtlMs: 30_000,
+      lockHeartbeatMs: 10_000,
+      lockRetryMs: 15_000,
+    });
+    expect(cfg).not.toHaveProperty('jobPollMs');
+  });
+
+  it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
+    expect(t.strapi.server.httpServer.listening).toBe(true);
+    const responses = await Promise.all([
+      ...Array.from({ length: 10 }, () => get()),
+      ...Array.from({ length: 10 }, (_, i) => new Promise((r) => setTimeout(r, i * 2)).then(() => get())),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual(Array(20).fill(200));
+  });
 });
 
 describe('config validation', () => {
   it('refuses to boot with invalid config values', async () => {
     await expect(bootApp({ webpifyConfig: { quality: 500 } })).rejects.toThrow(/quality/);
+    await expect(bootApp({ webpifyConfig: { lockRetryMs: 0 } })).rejects.toThrow(/lockRetryMs/);
   });
 });

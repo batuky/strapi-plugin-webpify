@@ -69,9 +69,9 @@ export default () => ({
       heapPauseRatio: 0.7,
       heapResumeRatio: 0.5,
       heapPollMs: 1000,
-      lockTtlMs: 30_000,       // default: 60_000 on v4, 30_000 on v5
-      lockHeartbeatMs: 10_000, // default: 15_000 on v4, 10_000 on v5
-      lockRetryMs: 1_000,      // v5 (v4 uses jobPollMs: 5_000)
+      lockTtlMs: 30_000,
+      lockHeartbeatMs: 10_000,
+      lockRetryMs: 15_000,
 
       // --- Hooks (config-only) ---
       afterMigrate: async ({ pair, direction, entries }) => {
@@ -110,9 +110,9 @@ Ops limits are validated at Strapi startup and cannot be viewed or modified from
 | `heapPauseRatio` | `number` (`0`–`1`) | `0.7` | V8 heap usage ratio (`used / heap_size_limit`) at which a running bulk job automatically pauses (`pauseReason: 'heap'`). |
 | `heapResumeRatio` | `number` (`0`–`1`, `< heapPauseRatio`) | `0.5` | V8 heap usage ratio below which a heap-paused bulk job automatically resumes. |
 | `heapPollMs` | `number` (`> 0`) | `1000` | Interval in milliseconds between memory checks while a job is heap-paused. |
-| `lockTtlMs` | `number` (`> 0`) | `60000` (v4) / `30000` (v5) | Database lock TTL in milliseconds before another pod may take over an abandoned job. |
-| `lockHeartbeatMs` | `number` (`> 0`) | `15000` (v4) / `10000` (v5) | Interval in milliseconds at which the active pod renews its database lock heartbeat. |
-| `jobPollMs` (v4) / `lockRetryMs` (v5) | `number` (`> 0`) | `5000` (v4) / `1000` (v5) | Interval in milliseconds for polling queued/abandoned jobs or retrying DB lock acquisition across pods. |
+| `lockTtlMs` | `number` (`> 0`) | `30000` | Database lock TTL in milliseconds before another pod may take over an abandoned job. |
+| `lockHeartbeatMs` | `number` (`> 0`) | `10000` | Interval in milliseconds at which the active pod renews its database lock heartbeat. |
+| `lockRetryMs` | `number` (`> 0`) | `15000` | Interval in milliseconds for retrying DB lock acquisition across pods. |
 
 ### Hooks (Config-Only)
 
