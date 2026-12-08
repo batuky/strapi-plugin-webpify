@@ -8,7 +8,7 @@ import {
   type JobStore,
   type MemoryProbe,
 } from '@strapi-plugin-webpify/core';
-import { FILE_UID, JOB_ITEM_UID, JOB_UID, PAIR_UID } from './content-types';
+import { FILE_UID, JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './content-types';
 import { createDbLock } from './lock';
 import { migrateFile } from './migrate';
 import { resolveSettings } from './settings';
@@ -17,6 +17,7 @@ interface PodRuntime {
   owner: string;
   runners: Map<number, JobRunner>;
   activeLocks: Set<{ stopHeartbeat(): void }>;
+  lastOwnerByJob: Map<number, string>;
   busy: boolean;
   pollTimer: ReturnType<typeof setInterval> | null;
   kickTimer: ReturnType<typeof setTimeout> | null;
@@ -32,6 +33,7 @@ function runtimeOf(strapi: any): PodRuntime {
       owner: crypto.randomUUID(),
       runners: new Map(),
       activeLocks: new Set(),
+      lastOwnerByJob: new Map(),
       busy: false,
       pollTimer: null,
       kickTimer: null,
@@ -108,7 +110,7 @@ export const runnerFor = (strapi: any, jobId: number) => runtimeOf(strapi).runne
 
 /** Creates the job + items and kicks the local poller to pick it up. Returns the job row. */
 export async function startJob(strapi: any, fileIds: number[], options: Record<string, unknown> = {}) {
-  const job = await strapi.db.query(JOB_UID).create({ data: { status: 'queued', options } });
+  const job = await strapi.db.query(JOB_UID).create({ data: { status: 'queued', params: options } });
   for (const fileId of fileIds) {
     await strapi.db.query(JOB_ITEM_UID).create({ data: { jobId: job.id, fileId, status: 'pending' } });
   }
@@ -146,7 +148,14 @@ async function runJob(strapi: any, jobId: number): Promise<void> {
   const runner = createJobRunner({
     jobId: String(jobId),
     store: createJobStore(strapi, () => rt.shuttingDown),
-    lock,
+    lock: {
+      acquire: async () => {
+        const acquired = await lock.acquire();
+        if (acquired) rt.lastOwnerByJob.set(jobId, rt.owner);
+        return acquired;
+      },
+      release: () => lock.release(),
+    },
     clock: {
       sleep: (ms) =>
         rt.shuttingDown || ms <= 0
@@ -316,11 +325,15 @@ export async function jobView(strapi: any, jobId: number) {
   }));
   const counts = { total: items.length, pending: 0, done: 0, skipped: 0, failed: 0 };
   for (const i of items) (counts as any)[i.status] += 1;
+  const lock = FINAL_STATUSES.has(job.status)
+    ? null
+    : await strapi.db.query(LOCK_UID).findOne({ where: { name: 'bulk-job' } });
+  const owner = (lock?.ownerId ?? runtimeOf(strapi).lastOwnerByJob.get(jobId) ?? null) as string | null;
   return {
     id: job.id as number,
     status: job.status as string,
     pauseReason: (job.pauseReason ?? null) as string | null,
-    owner: (job.owner ?? null) as string | null,
+    owner,
     counts,
     items,
   };

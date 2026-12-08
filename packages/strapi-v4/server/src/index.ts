@@ -2,7 +2,7 @@ import { DEFAULT_SETTINGS, validateSettings } from './settings';
 import { installUploadHook } from './upload-hook';
 import { candidatesController, jobsController, settingsController } from './controllers';
 import { pairsController } from './pairs-controller';
-import { contentTypes } from './content-types';
+import { contentTypes, ensurePairUniqueIndex } from './content-types';
 import { adminRoutes } from './routes';
 import { permissionActions } from './permissions';
 import { countUsages } from './usage';
@@ -35,6 +35,7 @@ export default {
     if (pending.length) await provider.registerMany(pending);
   },
   async bootstrap({ strapi }: { strapi: any }) {
+    await ensurePairUniqueIndex(strapi);
     installUploadHook(strapi);
     await startJobPoller(strapi);
   },

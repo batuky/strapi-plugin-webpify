@@ -1,6 +1,6 @@
 import { createBulkService, type BulkService } from './bulk';
 import { listCandidates, parseFilter, parsePage } from './candidates';
-import { contentTypes } from './content-types';
+import { contentTypes, ensurePairUniqueIndex } from './content-types';
 import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair } from './pairs';
 import {
   DEFAULT_SETTINGS,
@@ -30,7 +30,8 @@ export default {
       })),
     );
   },
-  bootstrap({ strapi }: { strapi: any }) {
+  async bootstrap({ strapi }: { strapi: any }) {
+    await ensurePairUniqueIndex(strapi);
     installUploadHook(strapi);
     void strapi.plugin('webpify').service('bulk').recover();
   },

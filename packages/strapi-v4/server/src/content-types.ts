@@ -1,60 +1,30 @@
-/**
- * Plugin data model (hidden from the Content Manager and Content-Type Builder).
- *
- * - pair:     Orijinal -> WebP kopyası bağı. File ids are plain integers (not
- *             relations) so deleting a file never cascades into the Pair record;
- *             #18 (delete / rollback) decides what a dangling Pair means.
- * - job:      one bulk conversion run. `status`/`pauseReason` mirror the core
- *             runner's JobState so #16 can resume after a restart.
- * - job-item: one file of a job; `fileId` is unique per job.
- */
-const hidden = {
-  'content-manager': { visible: false },
-  'content-type-builder': { visible: false },
-};
+import {
+  createContentTypes,
+  JOB_ITEM_UID,
+  JOB_UID,
+  LOCK_UID,
+  PAIR_UID,
+} from '@strapi-plugin-webpify/core';
 
-const collection = (singularName: string, pluralName: string, attributes: Record<string, unknown>) => ({
-  schema: {
-    kind: 'collectionType',
-    collectionName: `webpify_${pluralName.replace(/-/g, '_')}`,
-    info: { singularName, pluralName, displayName: `Webpify ${singularName}` },
-    options: { draftAndPublish: false },
-    pluginOptions: hidden,
-    attributes,
-  },
-});
+export const contentTypes = createContentTypes();
 
-export const contentTypes = {
-  pair: collection('pair', 'pairs', {
-    originalId: { type: 'integer', required: true },
-    webpId: { type: 'integer', required: true },
-    jobId: { type: 'integer' },
-    originalBytes: { type: 'biginteger' },
-    webpBytes: { type: 'biginteger' },
-  }),
-  job: collection('job', 'jobs', {
-    status: { type: 'string', required: true, default: 'queued' },
-    pauseReason: { type: 'string' },
-    owner: { type: 'string' },
-    options: { type: 'json' },
-  }),
-  'job-item': collection('job-item', 'job-items', {
-    jobId: { type: 'integer', required: true },
-    fileId: { type: 'integer', required: true },
-    status: { type: 'string', required: true, default: 'pending' },
-    reason: { type: 'text' },
-  }),
-  lock: collection('lock', 'locks', {
-    name: { type: 'string', required: true, unique: true },
-    owner: { type: 'string', required: true },
-    jobId: { type: 'integer' },
-    expiresAt: { type: 'biginteger', required: true },
-  }),
-};
-
-export const PAIR_UID = 'plugin::webpify.pair';
-export const JOB_UID = 'plugin::webpify.job';
-export const JOB_ITEM_UID = 'plugin::webpify.job-item';
-export const LOCK_UID = 'plugin::webpify.lock';
+export { JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID };
 export const FILE_UID = 'plugin::upload.file';
 export const FOLDER_UID = 'plugin::upload.folder';
+
+/**
+ * Ensures a real DB-level unique index on `webpify_pairs(original_id)` so inserting
+ * a second Pair for the same Original is rejected by the database.
+ */
+export async function ensurePairUniqueIndex(strapi: any): Promise<void> {
+  const meta = strapi.db.metadata.get(PAIR_UID);
+  const table = meta.tableName as string;
+  const originalIdCol = meta.attributes.originalId?.columnName ?? 'original_id';
+  try {
+    await strapi.db.connection.schema.alterTable(table, (t: any) => {
+      t.unique([originalIdCol], { indexName: `${table}_${originalIdCol}_uidx` });
+    });
+  } catch {
+    /* index already exists */
+  }
+}

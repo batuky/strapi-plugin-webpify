@@ -18,8 +18,7 @@ import { resolveSettings } from './settings';
 import { rewriteTextUrls } from './text-urls';
 import { findUsageEntries, mergeUsageEntries, moveUsages, resolveOwnerEntries, type UsageEntry } from './usage';
 
-const JOB_UID = 'plugin::webpify.job';
-const ITEM_UID = 'plugin::webpify.job-item';
+import { JOB_ITEM_UID as ITEM_UID, JOB_UID } from './content-types';
 
 export interface MigratedPayload {
   pair: { id: number; originalId: number; webpId: number };
@@ -114,7 +113,7 @@ async function notifyMigrated(strapi: any, payload: MigratedPayload): Promise<vo
  * Usage move and Pair save share one DB transaction; a failure there deletes the WebP copy again,
  * so the Original keeps its links and no copy is left behind.
  */
-export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutcome> {
+export async function migrateFile(strapi: any, fileId: number, jobId: number | null = null): Promise<ItemOutcome> {
   const original = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId }, populate: { folder: true } });
   if (!original) return { status: 'skipped', reason: 'missing' };
   if (await strapi.db.query(PAIR_UID).findOne({ where: { originalId: fileId } })) {
@@ -139,9 +138,16 @@ export async function migrateFile(strapi: any, fileId: number): Promise<ItemOutc
       const text = await rewriteTextUrls(strapi, original, webp, trx);
       const textEntries = await resolveOwnerEntries(strapi, text.owners, trx);
       const entries = mergeUsageEntries(mediaEntries, textEntries);
-      const usageCount = mediaCount + text.count;
+      const migratedUsageCount = mediaCount + text.count;
       const pair = await strapi.db.query(PAIR_UID).create({
-        data: { originalId: original.id, webpId: webp.id, usageCount },
+        data: {
+          originalId: original.id,
+          webpId: webp.id,
+          jobId,
+          originalBytes: result.originalBytes,
+          webpBytes: result.bytes,
+          migratedUsageCount,
+        },
       });
       return { pair, entries };
     });
@@ -284,7 +290,7 @@ export function createBulkService(strapi: any, opts: { ownerId?: string } = {}):
                 }),
         },
         memory: { read: () => readHeap(strapi) },
-        processItem: (item: JobItem) => migrateFile(strapi, Number(item.id)),
+        processItem: (item: JobItem) => migrateFile(strapi, Number(item.id), job.id),
         concurrency: settings.concurrency,
         delayBetweenFilesMs: settings.delayBetweenFilesMs,
         heapPauseRatio: settings.heapPauseRatio,

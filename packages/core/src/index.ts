@@ -11,6 +11,14 @@ export type {
   SkippedResult,
 } from './convert';
 
+export { createContentTypes, JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
+export type {
+  ContentTypeAttribute,
+  ContentTypeDefinition,
+  ContentTypeSchema,
+  WebpifyContentTypes,
+} from './schemas';
+
 export { createJobRunner } from './runner';
 export type {
   Clock,

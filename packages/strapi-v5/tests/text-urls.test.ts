@@ -154,7 +154,7 @@ describe('bulk conversion: text URL migration', () => {
     expect(await usageService.count(webp.id)).toBe(4);
 
     const pair = await app.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: file.id } });
-    expect(pair.usageCount).toBe(4);
+    expect(pair.migratedUsageCount).toBe(4);
   });
 
   it('reports the owning article entry when a file is referenced only in a component text field', async () => {

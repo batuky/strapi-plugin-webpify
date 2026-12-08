@@ -95,13 +95,15 @@ export async function migrateFile(
     await strapi.db.transaction(async ({ trx }: { trx: any }) => {
       moved = await moveUsages(strapi, trx, original.id, copy.id);
       textChanged = await rewriteTextUsages(strapi, trx, buildUrlMap(original, copy));
+      const migratedUsageCount = moved.length + textChanged.length;
       pair = await strapi.db.query(PAIR_UID).create({
         data: {
           originalId: original.id,
           webpId: copy.id,
           jobId,
-          originalBytes: Math.round(original.size * 1000),
+          originalBytes: result.originalBytes,
           webpBytes: result.bytes,
+          migratedUsageCount,
         },
       });
     });

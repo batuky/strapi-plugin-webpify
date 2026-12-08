@@ -1,5 +1,5 @@
 import type { JobLock } from '@strapi-plugin-webpify/core';
-import { JOB_UID, LOCK_UID } from './content-types';
+import { LOCK_UID } from './content-types';
 
 export interface DbLockOptions {
   lockName?: string;
@@ -37,8 +37,8 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
     return {
       table: m.tableName as string,
       nameCol: col('name', 'name'),
-      ownerCol: col('owner', 'owner'),
-      jobIdCol: col('jobId', 'job_id'),
+      ownerCol: col('ownerId', 'owner_id'),
+      heartbeatCol: col('heartbeatAt', 'heartbeat_at'),
       expiresCol: col('expiresAt', 'expires_at'),
     };
   };
@@ -56,11 +56,12 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
       return;
     }
     try {
-      const { table, nameCol, ownerCol, expiresCol } = meta();
+      const { table, nameCol, ownerCol, heartbeatCol, expiresCol } = meta();
+      const now = Date.now();
       const updated = await strapi.db
         .connection(table)
         .where({ [nameCol]: lockName, [ownerCol]: opts.owner })
-        .update({ [expiresCol]: Date.now() + opts.ttlMs });
+        .update({ [heartbeatCol]: now, [expiresCol]: now + opts.ttlMs });
       if (!updated) {
         held = false;
         stopHeartbeat();
@@ -75,7 +76,7 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
     stopHeartbeat,
     async acquire(): Promise<boolean> {
       if (opts.isShuttingDown()) return false;
-      const { table, nameCol, ownerCol, jobIdCol, expiresCol } = meta();
+      const { table, nameCol, ownerCol, heartbeatCol, expiresCol } = meta();
       await ensureLockIndex(strapi, table, nameCol);
       const knex = strapi.db.connection;
       const now = Date.now();
@@ -84,7 +85,7 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
       const updated = await knex(table)
         .where({ [nameCol]: lockName })
         .andWhere((qb: any) => qb.where(expiresCol, '<=', now).orWhere(ownerCol, opts.owner))
-        .update({ [ownerCol]: opts.owner, [jobIdCol]: opts.jobId, [expiresCol]: expiresAt });
+        .update({ [ownerCol]: opts.owner, [heartbeatCol]: now, [expiresCol]: expiresAt });
 
       let acquired = updated > 0;
       if (!acquired) {
@@ -92,7 +93,7 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
           await knex(table).insert({
             [nameCol]: lockName,
             [ownerCol]: opts.owner,
-            [jobIdCol]: opts.jobId,
+            [heartbeatCol]: now,
             [expiresCol]: expiresAt,
           });
           acquired = true;
@@ -104,7 +105,6 @@ export function createDbLock(strapi: any, opts: DbLockOptions): JobLock & { stop
 
       if (!acquired) return false;
       held = true;
-      await strapi.db.query(JOB_UID).update({ where: { id: opts.jobId }, data: { owner: opts.owner } });
       heartbeat = setInterval(() => {
         void renew();
       }, Math.max(50, opts.heartbeatMs));

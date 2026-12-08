@@ -70,6 +70,13 @@ describe('pairs view, delete, revert and re-migrate (v4)', () => {
       expect(res.status).toBe(200);
       expect(res.body.data).toHaveLength(1);
       const pair = res.body.data[0];
+      expect(pair.originalId).toBe(orig.id);
+      expect(pair.webpId).toBe(pair.webp.id);
+      expect(pair.jobId).toBe(job.id);
+      expect(pair.originalBytes).toBeGreaterThan(0);
+      expect(pair.webpBytes).toBeGreaterThan(0);
+      expect(pair.webpBytes).toBeLessThan(pair.originalBytes);
+      expect(pair.migratedUsageCount).toBe(2);
       expect(pair.original.name).toBe('hero.png');
       expect(pair.webp.name).toBe('hero.webp');
       expect(pair.original.size).toBeTypeOf('number');
@@ -275,5 +282,16 @@ describe('pairs view, delete, revert and re-migrate (v4)', () => {
       expect((await revertPair(pair.id, reader)).status).toBe(403);
       expect((await remigratePair(pair.id, reader)).status).toBe(403);
     });
+  });
+
+  it('rejects inserting a second Pair for the same Original at the database level', async () => {
+    const orig = await uploadPng('dup-orig.png');
+    await runJob([orig.id]);
+
+    await expect(
+      t.strapi.db.query('plugin::webpify.pair').create({
+        data: { originalId: orig.id, webpId: orig.id + 9999 },
+      }),
+    ).rejects.toThrow();
   });
 });
