@@ -33,7 +33,6 @@ export const RELEASE_TRACKS = {
       'react',
       'react-intl',
       '@strapi/design-system',
-      '@strapi/icons',
       '@strapi/strapi/admin',
     ],
   },
