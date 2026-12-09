@@ -1,4 +1,4 @@
-import { Images } from '@strapi/icons';
+import { PluginIcon } from './components/PluginIcon';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
 import { attachUploadModal, type FolderInfo, type UploadDefaults } from './upload-modal/attach';
@@ -32,8 +32,8 @@ export default {
   register(app: any) {
     app.addMenuLink({
       to: `plugins/${PLUGIN_ID}`,
-      icon: Images,
-      intlLabel: { id: getTranslation('bulk.menu'), defaultMessage: 'Bulk conversion' },
+      icon: PluginIcon,
+      intlLabel: { id: getTranslation('bulk.menu'), defaultMessage: 'Webpify' },
       permissions: PERMISSIONS.read,
       Component: () => import('./pages/BulkPage').then((m) => ({ default: m.BulkPage })),
     });

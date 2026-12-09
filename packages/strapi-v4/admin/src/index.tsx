@@ -1,4 +1,5 @@
 import { PERMISSIONS, PLUGIN_ID, getTrad } from './pluginId';
+import { PluginIcon } from './components/PluginIcon';
 import { installUploadModalInAdmin } from './upload-modal/browser';
 import en from './translations/en.json';
 import tr from './translations/tr.json';
@@ -16,8 +17,8 @@ export default {
   register(app: any) {
     app.addMenuLink({
       to: `/plugins/${PLUGIN_ID}`,
-      icon: () => null,
-      intlLabel: { id: getTrad('bulk.menu'), defaultMessage: 'Bulk conversion' },
+      icon: PluginIcon,
+      intlLabel: { id: getTrad('bulk.menu'), defaultMessage: 'Webpify' },
       Component: () => import('./pages/BulkPage'),
       permissions: PERMISSIONS.read,
     });
@@ -27,7 +28,7 @@ export default {
     installUploadModalInAdmin();
     app.addSettingsLink('global', {
       id: `${PLUGIN_ID}-settings`,
-      intlLabel: { id: getTrad('settings.name'), defaultMessage: 'WebP' },
+      intlLabel: { id: getTrad('settings.name'), defaultMessage: 'Webpify' },
       to: `/settings/${PLUGIN_ID}`,
       Component: () => import('./pages/SettingsPage'),
       permissions: PERMISSIONS.settings,

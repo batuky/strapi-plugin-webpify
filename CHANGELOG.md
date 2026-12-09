@@ -2,6 +2,13 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
+## v4 `1.1.1` / v5 `2.1.1`
+
+### Changed
+
+- **Admin sidebar icon:** Added a custom Webpify SVG icon for the plugin menu link in both Strapi v4 (previously missing) and Strapi v5.
+- **Consistent admin labels:** Renamed the sidebar link and plugin page title to `Webpify`, aligned the Strapi v4 settings link (`WebP` → `Webpify`), and labeled the first tab `Bulk conversion` (`Toplu dönüşüm`) in both versions.
+
 ## v4 `1.1.0` / v5 `2.1.0`
 
 ### Changed
