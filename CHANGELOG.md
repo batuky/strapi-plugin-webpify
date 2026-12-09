@@ -2,6 +2,12 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
+## v4 `1.1.2`
+
+### Changed
+
+- **Quality setting hint (Strapi v4):** Clarified the quality field hint (`1 to 100. Higher keeps more detail and makes larger files.`) in English and Turkish to match Strapi v5.
+
 ## v4 `1.1.1` / v5 `2.1.1`
 
 ### Changed
