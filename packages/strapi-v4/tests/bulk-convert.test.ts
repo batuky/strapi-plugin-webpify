@@ -438,6 +438,10 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
     });
 
     it('honours lossless for PNG Originals in bulk conversion and keeps JPEG lossy', async () => {
+      // Strapi's default upload sizeOptimization re-encodes image/webp as lossy quality 80 unless bypassed.
+      const uploadSettings = await t.strapi.plugin('upload').service('upload').getSettings();
+      expect(uploadSettings.sizeOptimization).toBe(true);
+
       const origPng = await png('lossless-bulk.png', undefined, await makeNoisePng(128, 128));
       const origJpg = (
         await t.upload(await makeJpeg(128, 128), {

@@ -19,7 +19,11 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
-/** Temp paths already converted by webpify (e.g. bulk copies) so Strapi's optimize does not re-encode them. */
+/**
+ * Temp paths already converted by webpify (bulk copies). Without bypassing Strapi's
+ * `image-manipulation.optimize`, Strapi's default `sizeOptimization` re-encodes the
+ * uploaded WebP with `sharp().webp({ quality: 80 })`, turning lossless VP8L copies lossy.
+ */
 const preconvertedPaths = new Set<string>();
 export function markPreconverted(filepath: string): () => void {
   preconvertedPaths.add(filepath);
