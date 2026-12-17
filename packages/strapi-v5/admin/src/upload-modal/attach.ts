@@ -160,6 +160,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   let defaults: UploadDefaults | undefined;
   let session: Session | undefined;
   let comparisonHandle: ComparisonDialogHandle | undefined;
+  let closeActivePopover: (() => void) | undefined;
+  let activePopover: HTMLElement | undefined;
   let captured: File[] = [];
   const blobFiles = new Map<string, File>();
   const cardFiles = new WeakMap<Element, File>();
@@ -247,10 +249,11 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     scan();
   };
 
-  const buildStrip = (): HTMLElement => {
+  const buildStrip = (dialog: HTMLElement): HTMLElement => {
     const strip = el('div', 'strip');
     strip.style.cssText =
-      'display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding:8px 12px;border:1px solid #d9d8ff;border-radius:4px;background:#f0f0ff;font-size:14px;position:relative';
+      'display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;box-sizing:border-box;grid-column:1 / -1;' +
+      'margin-bottom:16px;padding:8px 12px;border:1px solid #d9d8ff;border-radius:4px;background:#f0f0ff;font-size:14px;position:relative';
     const label = el('span', 'label', strip);
     label.style.cssText = 'font-size:11px;font-weight:700;letter-spacing:.04em';
     label.textContent = 'WEBPIFY';
@@ -272,19 +275,119 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
 
     const gear = el('button', 'gear', strip);
     gear.type = 'button';
+    gear.setAttribute('aria-expanded', 'false');
     gear.style.cssText = 'border:0;background:none;cursor:pointer;font-size:16px';
     gear.textContent = '⚙';
+
+    activePopover?.remove();
+    const pop = el('div', 'popover', dialog);
+    pop.hidden = true;
+    pop.style.cssText =
+      'position:fixed;right:8px;top:0;z-index:10000;pointer-events:auto;box-sizing:border-box;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
+      'padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
+    pop.addEventListener('keydown', (e) => e.stopPropagation());
+    activePopover = pop;
+
+    let listenersAttached = false;
+    const margin = 8;
+    const gap = 4;
+    const positionPopover = () => {
+      const gearRect = gear.getBoundingClientRect();
+      const dialogRect = dialog.getBoundingClientRect();
+      if (gearRect.width <= 0 || gearRect.height <= 0) return;
+
+      const hasDialogBox = dialogRect.width > 0 && dialogRect.height > 0;
+      const containerW = hasDialogBox ? dialogRect.width : window.innerWidth;
+      const containerH = hasDialogBox ? dialogRect.height : window.innerHeight;
+      if (containerW <= 0 || containerH <= 0) return;
+
+      const originX = hasDialogBox ? dialogRect.left : 0;
+      const originY = hasDialogBox ? dialogRect.top : 0;
+
+      const popW = pop.offsetWidth || 280;
+      const popH = Math.max(pop.scrollHeight, pop.offsetHeight) || 348;
+
+      const gearTop = gearRect.top - originY;
+      const gearBottom = gearRect.bottom - originY;
+      const gearRight = gearRect.right - originX;
+
+      const spaceBelow = Math.max(0, containerH - gearBottom - margin - gap);
+      const spaceAbove = Math.max(0, gearTop - margin - gap);
+
+      let top: number;
+      let maxH: number;
+      if (spaceBelow >= popH) {
+        top = gearBottom + gap;
+        maxH = spaceBelow;
+      } else if (spaceAbove >= popH) {
+        top = gearTop - gap - popH;
+        maxH = spaceAbove;
+      } else if (spaceBelow >= spaceAbove) {
+        top = gearBottom + gap;
+        maxH = spaceBelow;
+      } else {
+        top = margin;
+        maxH = spaceAbove;
+      }
+      const left = Math.max(margin, Math.min(gearRight - popW, containerW - popW - margin));
+
+      pop.style.position = 'fixed';
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.right = 'auto';
+      pop.style.top = `${Math.round(top)}px`;
+      pop.style.maxHeight = `${Math.round(maxH)}px`;
+      pop.style.overflowY = 'auto';
+      pop.style.marginTop = '0';
+    };
+    const onPointerDown = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && (pop.contains(target) || gear.contains(target))) return;
+      closePopover();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopover();
+      }
+    };
+    const detachListeners = () => {
+      if (!listenersAttached) return;
+      listenersAttached = false;
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', positionPopover);
+      window.removeEventListener('scroll', positionPopover, true);
+    };
+    const closePopover = () => {
+      if (!pop.hidden) {
+        pop.hidden = true;
+        pop.style.display = 'none';
+        gear.setAttribute('aria-expanded', 'false');
+      }
+      detachListeners();
+    };
+    const openPopover = () => {
+      pop.hidden = false;
+      pop.style.display = 'flex';
+      gear.setAttribute('aria-expanded', 'true');
+      positionPopover();
+      if (!listenersAttached) {
+        listenersAttached = true;
+        document.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('keydown', onKeyDown, true);
+        window.addEventListener('resize', positionPopover);
+        window.addEventListener('scroll', positionPopover, true);
+      }
+    };
+    closeActivePopover = closePopover;
+
     gear.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const pop = strip.querySelector<HTMLElement>(`[${MARK}="popover"]`)!;
-      pop.hidden = !pop.hidden;
+      if (pop.hidden) openPopover();
+      else closePopover();
     });
-
-    const pop = el('div', 'popover', strip);
-    pop.hidden = true;
-    pop.style.cssText =
-      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:10;width:280px;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:flex;flex-direction:column;gap:10px';
     const qLabel = el('label', 'quality-label', pop);
     qLabel.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px';
     const quality = el('input', 'quality', qLabel);
@@ -394,44 +497,46 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       saved > 0 ? `${count} · ${t('upload.strip.saving', { size: formatBytes(saved) })}` : count,
     );
     strip.querySelector(`[${MARK}="gear"]`)!.setAttribute('aria-label', t('upload.strip.settings'));
-    const q = strip.querySelector<HTMLInputElement>(`[${MARK}="quality"]`)!;
+    const popRoot = activePopover ?? strip;
+    const q = popRoot.querySelector<HTMLInputElement>(`[${MARK}="quality"]`)!;
     if (q.value !== String(session.quality)) q.value = String(session.quality);
-    const qLabel = strip.querySelector(`[${MARK}="quality-label"]`)!;
+    const qLabel = popRoot.querySelector(`[${MARK}="quality-label"]`)!;
     const qText = t('upload.strip.quality', { q: session.quality });
     if (qLabel.firstChild?.nodeType !== 3) qLabel.insertBefore(document.createTextNode(qText), qLabel.firstChild);
     else if (qLabel.firstChild.textContent !== qText) qLabel.firstChild.textContent = qText;
 
-    const l = strip.querySelector<HTMLInputElement>(`[${MARK}="lossless"]`)!;
+    const l = popRoot.querySelector<HTMLInputElement>(`[${MARK}="lossless"]`)!;
     if (l.checked !== session.lossless) l.checked = session.lossless;
-    setText(strip.querySelector(`[${MARK}="lossless-text"]`)!, t('upload.strip.lossless'));
-    setText(strip.querySelector(`[${MARK}="lossless-hint"]`)!, t('upload.strip.lossless.hint'));
+    setText(popRoot.querySelector(`[${MARK}="lossless-text"]`)!, t('upload.strip.lossless'));
+    setText(popRoot.querySelector(`[${MARK}="lossless-hint"]`)!, t('upload.strip.lossless.hint'));
 
-    setText(strip.querySelector(`[${MARK}="metadata-text"]`)!, t('upload.strip.metadata'));
-    setText(strip.querySelector(`[${MARK}="metadata-strip"]`)!, t('upload.strip.metadata.strip'));
-    setText(strip.querySelector(`[${MARK}="metadata-keep-icc"]`)!, t('upload.strip.metadata.keepIcc'));
-    setText(strip.querySelector(`[${MARK}="metadata-hint"]`)!, t('upload.strip.metadata.hint'));
-    const m = strip.querySelector<HTMLSelectElement>(`[${MARK}="metadata"]`)!;
+    setText(popRoot.querySelector(`[${MARK}="metadata-text"]`)!, t('upload.strip.metadata'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-strip"]`)!, t('upload.strip.metadata.strip'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-keep-icc"]`)!, t('upload.strip.metadata.keepIcc'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-hint"]`)!, t('upload.strip.metadata.hint'));
+    const m = popRoot.querySelector<HTMLSelectElement>(`[${MARK}="metadata"]`)!;
     if (m.value !== session.metadata) m.value = session.metadata;
 
-    setText(strip.querySelector(`[${MARK}="dimensions-label"]`)!, t('upload.strip.maxDimensions'));
-    setText(strip.querySelector(`[${MARK}="dimensions-hint"]`)!, t('upload.strip.maxDimensions.hint'));
-    const mw = strip.querySelector<HTMLInputElement>(`[${MARK}="max-width"]`)!;
+    setText(popRoot.querySelector(`[${MARK}="dimensions-label"]`)!, t('upload.strip.maxDimensions'));
+    setText(popRoot.querySelector(`[${MARK}="dimensions-hint"]`)!, t('upload.strip.maxDimensions.hint'));
+    const mw = popRoot.querySelector<HTMLInputElement>(`[${MARK}="max-width"]`)!;
     setAttr(mw, 'placeholder', t('upload.strip.widthPlaceholder'));
     setAttr(mw, 'aria-label', t('upload.strip.maxWidth'));
     const mwStr = session.maxWidth === null ? '' : String(session.maxWidth);
     if (document.activeElement !== mw && mw.value !== mwStr) mw.value = mwStr;
-    const mh = strip.querySelector<HTMLInputElement>(`[${MARK}="max-height"]`)!;
+    const mh = popRoot.querySelector<HTMLInputElement>(`[${MARK}="max-height"]`)!;
     setAttr(mh, 'placeholder', t('upload.strip.heightPlaceholder'));
     setAttr(mh, 'aria-label', t('upload.strip.maxHeight'));
     const mhStr = session.maxHeight === null ? '' : String(session.maxHeight);
     if (document.activeElement !== mh && mh.value !== mhStr) mh.value = mhStr;
 
-    const r = strip.querySelector<HTMLInputElement>(`[${MARK}="remember"]`)!;
+    const r = popRoot.querySelector<HTMLInputElement>(`[${MARK}="remember"]`)!;
     if (r.checked !== session.remember) r.checked = session.remember;
-    setText(strip.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
+    setText(popRoot.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
   };
 
   const openComparison = (card: Element, file: File) => {
+    closeActivePopover?.();
     if (!session || !options.renderPreview) return;
     comparisonHandle?.close();
     const existingSrc = card.querySelector('img')?.getAttribute('src');
@@ -502,6 +607,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       compare.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        closeActivePopover?.();
         const f = cardFiles.get(card);
         if (!session || !f || session.choices.get(f) !== true) return;
         openComparison(card, f);
@@ -514,6 +620,10 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   };
 
   const removeInjected = () => {
+    closeActivePopover?.();
+    closeActivePopover = undefined;
+    activePopover?.remove();
+    activePopover = undefined;
     comparisonHandle?.close();
     document.querySelectorAll(`[${MARK}]`).forEach((n) => n.remove());
   };
@@ -522,8 +632,10 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     scheduled = false;
     if (disposed) return;
     try {
-      const dialog = document.querySelector(`[role="dialog"][aria-modal="true"]:not([${MARK}="comparison"])`);
-      if (!dialog) {
+      const dialogs = Array.from(
+        document.querySelectorAll<HTMLElement>(`[role="dialog"]:not([${MARK}="comparison"]):not([data-state="closed"])`),
+      );
+      if (!dialogs.length) {
         if (session) {
           session = undefined;
           captured = [];
@@ -532,12 +644,25 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         removeInjected();
         return;
       }
-      const article = dialog.querySelector('article');
-      const cards = article ? Array.from(article.querySelectorAll('[role="button"]')) : [];
-      if (!article || !cards.length || !defaults) {
-        dialog.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove());
+      const cardsOf = (dlg: Element) => {
+        const direct = Array.from(dlg.querySelectorAll<HTMLElement>('article[role="button"]'));
+        return {
+          direct,
+          cards: direct.length ? direct : Array.from(dlg.querySelectorAll<HTMLElement>('article [role="button"]')),
+        };
+      };
+      const match = dialogs.map((d) => ({ dialog: d, ...cardsOf(d) })).find((m) => m.cards.length > 0);
+      if (!match || !defaults) {
+        closeActivePopover?.();
+        closeActivePopover = undefined;
+        activePopover?.remove();
+        activePopover = undefined;
+        dialogs.forEach((d) => d.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove()));
         return;
       }
+      const { dialog, direct: directCards, cards } = match;
+      const article = dialog.querySelector('article');
+      if (!article) return;
       if (!session) {
         const prefs = readPrefs();
         const folderId = folderIdFromUrl();
@@ -580,8 +705,46 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       }
       let strip = dialog.querySelector<HTMLElement>(`[${MARK}="strip"]`);
       if (!strip) {
-        strip = buildStrip();
-        article.parentElement?.insertBefore(strip, article);
+        strip = buildStrip(dialog);
+        if (directCards.length) {
+          let anchor: HTMLElement | null = directCards[0]!.parentElement;
+          while (
+            anchor &&
+            anchor.parentElement &&
+            anchor.parentElement !== dialog &&
+            anchor.parentElement.tagName !== 'FORM' &&
+            !directCards.every((c) => anchor!.contains(c))
+          ) {
+            anchor = anchor.parentElement;
+          }
+          const isGridLike = (node: HTMLElement) => {
+            const disp = getComputedStyle(node).display;
+            if (disp.includes('grid')) return true;
+            const kids = Array.from(node.children).filter((c) => c.getAttribute(MARK) !== 'strip');
+            return (
+              kids.length <= 1 ||
+              kids.every((c) => c.matches('article[role="button"]') || !!c.querySelector('article[role="button"]'))
+            );
+          };
+          while (
+            anchor &&
+            anchor.parentElement &&
+            anchor.parentElement !== dialog &&
+            anchor.parentElement.tagName !== 'FORM' &&
+            isGridLike(anchor)
+          ) {
+            const parent = anchor.parentElement;
+            if (parent === dialog || parent.tagName === 'FORM') break;
+            if (!isGridLike(parent)) {
+              parent.insertBefore(strip, anchor);
+              break;
+            }
+            anchor = parent;
+          }
+          if (!strip.isConnected && anchor) anchor.parentElement?.insertBefore(strip, anchor);
+        } else {
+          article.parentElement?.insertBefore(strip, article);
+        }
       }
       renderStrip(strip);
     } catch {

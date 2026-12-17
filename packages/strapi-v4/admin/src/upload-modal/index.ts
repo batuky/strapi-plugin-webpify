@@ -116,7 +116,10 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   let session: Session | null = null;
   let comparisonHandle: ComparisonDialogHandle | undefined;
   const cleanups: Array<() => void> = [];
-  cleanups.push(() => comparisonHandle?.close());
+  cleanups.push(() => {
+    comparisonHandle?.close();
+    session?.strip?.closePopover();
+  });
 
   // --- blob URL -> File, so a card thumbnail identifies its File -------------
   const urlApi = win.URL as any;
@@ -141,7 +144,30 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   }
 
   // --- modal discovery --------------------------------------------------------
-  const cardsOf = (dialog: Element) => Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  const cardsOf = (dialog: Element) => {
+    const direct = Array.from(dialog.querySelectorAll<HTMLElement>('article[role="button"]'));
+    return direct.length ? direct : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  };
+  const isCardGridOrCell = (node: HTMLElement): boolean => {
+    const display = guard(() => win.getComputedStyle(node).display) ?? '';
+    if (display.includes('grid')) return true;
+    const kids = Array.from(node.children).filter((c) => !c.hasAttribute('data-webpify-strip'));
+    if (kids.length <= 1) return true;
+    return kids.every((c) => c.matches('article[role="button"]') || !!c.querySelector('article[role="button"]'));
+  };
+  const stripHost = (dialog: HTMLElement, cards: HTMLElement[]): HTMLElement | null => {
+    if (cards.length && cards[0]!.matches('article[role="button"]')) {
+      let node: HTMLElement | null = cards[0]!.parentElement;
+      while (node && node !== dialog && node.tagName !== 'FORM' && !cards.every((c) => node!.contains(c))) {
+        node = node.parentElement;
+      }
+      while (node && node.parentElement && node.parentElement !== dialog && node.parentElement.tagName !== 'FORM' && isCardGridOrCell(node)) {
+        node = node.parentElement;
+      }
+      return node;
+    }
+    return dialog.querySelector('article')?.parentElement ?? null;
+  };
   const fileOfCard = (card: HTMLElement): File | undefined => {
     const src = card.querySelector('img')?.getAttribute('src');
     return src ? blobFiles.get(src) : undefined;
@@ -243,6 +269,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   };
 
   const openComparison = (s: Session, card: HTMLElement, file: File) => {
+    s.strip?.closePopover();
     if (!deps.api.post) return;
     comparisonHandle?.close();
     const existingSrc = card.querySelector('img')?.getAttribute('src');
@@ -290,6 +317,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const sync = (s: Session) => {
     if (s.unavailable) {
       comparisonHandle?.close();
+      s.strip?.closePopover();
       s.strip?.el.remove();
       s.dialog.querySelectorAll('[data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
       return;
@@ -299,8 +327,8 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       s.files = new Set(cards.map(fileOfCard).filter((f): f is File => !!f && isConvertible(f)));
     }
     const view = strip(s).view();
+    const column = stripHost(s.dialog, cards);
     if (!s.strip) {
-      const column = s.dialog.querySelector('article')?.parentElement;
       if (!column) return;
       s.strip = buildStrip(doc, t, {
         toggleAll: () => {
@@ -347,7 +375,6 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         },
       });
     }
-    const column = s.dialog.querySelector('article')?.parentElement;
     if (column && s.strip.el.parentElement !== column) column.prepend(s.strip.el);
     else if (column && column.firstElementChild !== s.strip.el) column.prepend(s.strip.el);
     s.strip.update(view);
@@ -368,6 +395,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         let compareBtn = host.querySelector<HTMLButtonElement>('[data-webpify-compare]');
         if (!compareBtn) {
           compareBtn = buildCompareButton(doc, () => {
+            s.strip?.closePopover();
             if (effective(s, file) !== false) openComparison(s, card, file);
           });
           host.appendChild(compareBtn);
@@ -380,6 +408,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const reconcile = () => {
     if (session && !session.dialog.isConnected) {
       comparisonHandle?.close();
+      session.strip?.closePopover();
       session = null;
     }
     if (session) return sync(session);

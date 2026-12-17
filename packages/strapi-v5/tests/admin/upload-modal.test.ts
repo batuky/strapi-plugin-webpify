@@ -380,6 +380,355 @@ describe('upload modal (v5 legacy)', () => {
     expect(XMLHttpRequest.prototype.send).toBe(wrapped);
     expect(document.querySelector('[data-webpify]')).toBeNull();
   });
+
+  it('attaches strip, badges, Compare buttons, and intercepts uploads when each card article carries role="button"', async () => {
+    const files = [png('a.png'), jpg('b.jpg')];
+    await attach();
+    document.body.innerHTML = `<div role="dialog" aria-modal="true"><div id="body"><input type="file" multiple /><div data-header-row><p>2 assets</p></div></div></div>`;
+    const input = document.querySelector('input')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const urls = files.map((f) => URL.createObjectURL(f));
+    const body = document.getElementById('body')!;
+    body.insertAdjacentHTML(
+      'beforeend',
+      `<div data-grid style="display:grid">${files
+        .map(
+          (f, i) =>
+            `<div data-grid-item><article role="button"><div><img src="${urls[i]}"></div><h2><span>${f.name}</span></h2></article></div>`,
+        )
+        .join('')}</div>`,
+    );
+    await tick();
+
+    expect(strip()).not.toBeNull();
+    expect(badges()).toHaveLength(2);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(2);
+    // Strip must be placed in the full-width column, not squeezed into a single grid cell.
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+
+    badges()[0]!.click();
+    const fd = upload(files);
+    expect(infos(fd).map((i) => i.webpify.convert)).toEqual([false, true]);
+  });
+
+  it('closes the gear popover on outside pointerdown, Escape, and Compare click, and cleans up scroll/resize listeners', async () => {
+    const renderPreview = vi.fn(async () => ({
+      status: 'converted' as const,
+      image: 'data:image/webp;base64,AAAA',
+      mime: 'image/webp' as const,
+      originalBytes: 4000,
+      outputBytes: 1000,
+      width: 100,
+      height: 100,
+      mode: 'lossy' as const,
+      quality: 80,
+      skipReason: null,
+    }));
+    handle = attachUploadModal({ locale: 'en', loadDefaults: async () => DEFAULTS, renderPreview });
+    await tick();
+
+    await openLegacyModal([png('hero.png')]);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const modalBody = document.getElementById('body')!;
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    const compareBtn = document.querySelector<HTMLButtonElement>('[data-webpify="compare"]')!;
+
+    let rectTop = 100;
+    const rectSpy = vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: rectTop, bottom: rectTop + 30, left: 500, right: 540, width: 40, height: 30, x: 500, y: rectTop, toJSON: () => ({}) }) as DOMRect,
+    );
+
+    // 1. Open -> repositions on modal scroll and window resize; pointerdown inside keeps open, outside closes.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.display).toBe('flex');
+    expect(pop.style.top).toBe('134px');
+
+    rectTop = 160;
+    modalBody.dispatchEvent(new Event('scroll'));
+    expect(pop.style.top).toBe('194px');
+
+    rectTop = 120;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('154px');
+
+    pop.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(false);
+
+    dialog.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
+
+    // Listeners removed on close.
+    rectSpy.mockClear();
+    modalBody.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    // 2. Escape closes popover and stops propagation.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    const parentKeydown = vi.fn();
+    dialog.addEventListener('keydown', parentKeydown);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(parentKeydown).not.toHaveBeenCalled();
+
+    // 3. Compare click closes popover.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    compareBtn.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    // 4. Disposing while popover is open removes listeners cleanly.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    rectSpy.mockClear();
+    handle.dispose();
+    handle = undefined;
+    modalBody.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+  });
+
+  it('attaches on Strapi 5.67.0 Radix dialog ([role="dialog"][data-state="open"] without aria-modal) for 1 or more cards, places strip above grid, and keeps popover hidden until toggled', async () => {
+    const openRadixModal = async (files: File[]) => {
+      document.body.innerHTML = `
+        <div role="dialog" data-state="closed"><div data-closed-placeholder></div></div>
+        <div role="dialog" data-state="open">
+          <form>
+            <div><h2>Add new assets</h2></div>
+            <div data-body>
+              <input type="file" multiple />
+              <div data-header-row><p>${files.length} assets ready to upload</p></div>
+              <div data-keyboard-nav>
+                <div data-grid style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px"></div>
+              </div>
+            </div>
+            <div><button type="submit">Upload</button></div>
+          </form>
+        </div>`;
+      const input = document.querySelector<HTMLInputElement>('[data-state="open"] input[type="file"]')!;
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const urls = files.map((f) => URL.createObjectURL(f));
+      const grid = document.querySelector('[data-grid]')!;
+      grid.innerHTML = files
+        .map(
+          (f, i) =>
+            `<div data-grid-item><article role="button" tabindex="-1"><div><img src="${urls[i]}" alt=""></div><div><h2><span>${f.name}</span></h2></div></article></div>`,
+        )
+        .join('');
+      await tick();
+    };
+
+    await attach();
+
+    // 1-card case on 5.67.0 Radix dialog
+    const single = [png('only.png', 4000)];
+    await openRadixModal(single);
+    expect(strip()).not.toBeNull();
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+    expect(strip().parentElement).toBe(document.querySelector('[data-body]'));
+    expect(badges()).toHaveLength(1);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(1);
+
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.display).toBe('flex');
+    gear.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    // Multi-card case on 5.67.0 Radix dialog
+    const multi = [png('big.png', 4000), jpg('p3.jpg')];
+    await openRadixModal(multi);
+    expect(strip()).not.toBeNull();
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+    expect(strip().parentElement).toBe(document.querySelector('[data-body]'));
+    expect(badges()).toHaveLength(2);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(2);
+
+    badges()[1]!.click();
+    const fd = upload(multi);
+    expect(infos(fd).map((i) => i.webpify.convert)).toEqual([true, false]);
+  });
+
+  it('mounts the ⚙ popover inside [role="dialog"] (within Radix FocusScope), keeps number input focus, and positions/clamps/flips relative to the dialog rect', async () => {
+    document.body.style.pointerEvents = 'none';
+    try {
+      await attach();
+      document.body.innerHTML = `
+        <div role="dialog" data-state="open" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);overflow:hidden">
+          <form>
+            <div data-body style="overflow-y:auto">
+              <input type="file" multiple />
+              <div data-header-row><p>1 asset ready to upload</p></div>
+              <div data-grid style="display:grid"></div>
+            </div>
+          </form>
+        </div>`;
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const modalBody = dialog.querySelector<HTMLElement>('[data-body]')!;
+      const files = [png('hero.png', 4000)];
+      const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const url = URL.createObjectURL(files[0]!);
+      dialog.querySelector('[data-grid]')!.innerHTML = `<div data-grid-item><article role="button"><div><img src="${url}"></div><h2>hero.png</h2></article></div>`;
+      await tick();
+
+      const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+      const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+      expect(pop).not.toBeNull();
+      // Must live inside [role="dialog"] (Radix FocusScope) and outside the scrollable body
+      expect(dialog.contains(pop)).toBe(true);
+      expect(pop.parentElement).toBe(dialog);
+      expect(modalBody.contains(pop)).toBe(false);
+      expect(pop.style.pointerEvents).toBe('auto');
+
+      // Mock dialog rect (300, 200, 800x600) and gear rect
+      vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(
+        { left: 300, top: 200, right: 1100, bottom: 800, width: 800, height: 600, x: 300, y: 200, toJSON: () => ({}) } as DOMRect,
+      );
+      let gearRect = { left: 1030, top: 300, right: 1060, bottom: 324, width: 30, height: 24, x: 1030, y: 300, toJSON: () => ({}) } as DOMRect;
+      vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(() => gearRect);
+
+      // Simulate Radix FocusScope trap: redirects focus back to gear if focus leaves dialog
+      const focusScopeTrap = (e: FocusEvent) => {
+        const target = e.target as Node | null;
+        if (target && !dialog.contains(target)) gear.focus();
+      };
+      document.addEventListener('focusin', focusScopeTrap, true);
+      try {
+        gear.click();
+        expect(pop.hidden).toBe(false);
+        // Dialog-relative below gear: top = (324 - 200) + 4 = 128px; left = (1060 - 300) - 280 = 480px
+        expect(pop.style.top).toBe('128px');
+        expect(pop.style.left).toBe('480px');
+
+        // Number inputs stay focused under Radix FocusScope and accept typed values
+        const mw = pop.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!;
+        const mh = pop.querySelector<HTMLInputElement>('[data-webpify="max-height"]')!;
+        mw.focus();
+        expect(document.activeElement).toBe(mw);
+        mw.value = '400';
+        mw.dispatchEvent(new Event('input', { bubbles: true }));
+        mh.focus();
+        expect(document.activeElement).toBe(mh);
+        mh.value = '300';
+        mh.dispatchEvent(new Event('input', { bubbles: true }));
+
+        const fd = upload(files);
+        expect(infos(fd)[0].webpify).toMatchObject({ maxWidth: 400, maxHeight: 300 });
+
+        // Near bottom & left of dialog -> flips above gear and clamps left to margin (8px)
+        gearRect = { left: 320, top: 720, right: 350, bottom: 744, width: 30, height: 24, x: 320, y: 720, toJSON: () => ({}) } as DOMRect;
+        window.dispatchEvent(new Event('resize'));
+        // gearTop = 520, popH default = 348 -> top = 520 - 4 - 348 = 168px; left clamped to 8px
+        expect(pop.style.top).toBe('168px');
+        expect(pop.style.left).toBe('8px');
+      } finally {
+        document.removeEventListener('focusin', focusScopeTrap, true);
+      }
+    } finally {
+      document.body.style.pointerEvents = '';
+    }
+  });
+
+  it('never overlaps the gear button across all three placement cases (fits below, fits above, constrained on larger side with max-height)', async () => {
+    await attach();
+    document.body.innerHTML = `
+      <div role="dialog" data-state="open" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);overflow:hidden">
+        <form>
+          <div data-body>
+            <input type="file" multiple />
+            <div data-header-row><p>1 asset ready to upload</p></div>
+            <div data-grid style="display:grid"></div>
+          </div>
+        </form>
+      </div>`;
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const files = [png('hero.png', 4000)];
+    const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = URL.createObjectURL(files[0]!);
+    dialog.querySelector('[data-grid]')!.innerHTML = `<div data-grid-item><article role="button"><div><img src="${url}"></div><h2>hero.png</h2></article></div>`;
+    await tick();
+
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    const POP_H = 348;
+
+    let dlgRect = { left: 300, top: 200, right: 1100, bottom: 800, width: 800, height: 600, x: 300, y: 200, toJSON: () => ({}) } as DOMRect;
+    let gRect = { left: 1030, top: 300, right: 1060, bottom: 324, width: 30, height: 24, x: 1030, y: 300, toJSON: () => ({}) } as DOMRect;
+    vi.spyOn(dialog, 'getBoundingClientRect').mockImplementation(() => dlgRect);
+    vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(() => gRect);
+
+    const assertNoOverlap = () => {
+      const popTop = parseFloat(pop.style.top);
+      const popMaxH = parseFloat(pop.style.maxHeight);
+      const renderedH = Math.min(POP_H, popMaxH);
+      const popBottom = popTop + renderedH;
+      const relGearTop = gRect.top - dlgRect.top;
+      const relGearBottom = gRect.bottom - dlgRect.top;
+      // Popover must stay inside [8, dialogHeight - 8] and strictly above OR strictly below gear
+      expect(popTop).toBeGreaterThanOrEqual(8);
+      expect(popBottom).toBeLessThanOrEqual(dlgRect.height - 8);
+      const strictlyBelow = popTop >= relGearBottom;
+      const strictlyAbove = popBottom <= relGearTop;
+      expect(strictlyBelow || strictlyAbove).toBe(true);
+    };
+
+    // Case 1: fits below (600px dialog, gear at rel y 100..124 -> 464px below >= 348px)
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.top).toBe('128px');
+    assertNoOverlap();
+
+    // Case 2: fits above (600px dialog, gear at rel y 500..524 -> 64px below, 488px above >= 348px)
+    gRect = { left: 1030, top: 700, right: 1060, bottom: 724, width: 30, height: 24, x: 1030, y: 700, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('148px'); // 500 - 4 - 348
+    assertNoOverlap();
+
+    // Case 3a: neither fits, more room below (508px dialog matching real 5.67.0, gear at rel y 173..197 -> 299px below, 161px above)
+    dlgRect = { left: 335, top: 300, right: 1165, bottom: 808, width: 830, height: 508, x: 335, y: 300, toJSON: () => ({}) } as DOMRect;
+    gRect = { left: 699, top: 473, right: 713, bottom: 497, width: 14, height: 24, x: 699, y: 473, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('201px'); // 197 + 4 (NOT shifted upward over gear!)
+    expect(pop.style.maxHeight).toBe('299px'); // 508 - 197 - 8 - 4
+    expect(pop.style.overflowY).toBe('auto');
+    assertNoOverlap();
+
+    // Case 3b: neither fits, more room above (508px dialog, gear at rel y 320..344 -> 152px below, 308px above)
+    gRect = { left: 699, top: 620, right: 713, bottom: 644, width: 14, height: 24, x: 699, y: 620, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('8px');
+    expect(pop.style.maxHeight).toBe('308px'); // 320 - 8 - 4
+    expect(pop.style.overflowY).toBe('auto');
+    assertNoOverlap();
+
+    // Clicking gear again closes the popover cleanly
+    gear.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installUploadModal } from '../../admin/src/upload-modal';
 import {
   fakeApi,
@@ -8,6 +8,7 @@ import {
   pickFile,
   recordXhr,
   renderPendingModal,
+  renderPendingModal426,
   sentFileInfo,
   stubObjectUrls,
   uploadDefaultsResponse,
@@ -234,5 +235,159 @@ describe('upload modal strip: request carries the choice', () => {
     expect(sent[1]!.body).toBe(form);
     expect(form.getAll('fileInfo')).toHaveLength(1);
     expect(sentFileInfo(sent[1]).webpify.convert).toBe(true);
+  });
+
+  it('attaches strip, badges, Compare buttons, and intercepts uploads on Strapi 4.26.2 markup where article carries role="button"', async () => {
+    install();
+    const a = pickFile(win, makeFile('hero.png', 4000, 'image/png'));
+    const b = pickFile(win, makeFile('photo.jpg', 4000, 'image/jpeg'));
+    const dialog = renderPendingModal426(win.document, [a, b]);
+    await flush();
+
+    const strip = dialog.querySelector('[data-webpify-strip]');
+    expect(strip).not.toBeNull();
+    expect(strip!.querySelector('[data-webpify-count]')!.textContent).toContain('2/2');
+
+    const badges = dialog.querySelectorAll<HTMLElement>('[data-webpify-badge]');
+    const compares = dialog.querySelectorAll<HTMLButtonElement>('[data-webpify-compare]');
+    expect(badges).toHaveLength(2);
+    expect(compares).toHaveLength(2);
+
+    badges[0]!.click();
+    expect(badges[0]!.textContent).toBe('ORIGINAL');
+    expect(compares[0]!.disabled).toBe(true);
+
+    uploadRequest(win, a.file);
+    uploadRequest(win, b.file);
+    expect(sentFileInfo(sent[0]).webpify.convert).toBe(false);
+    expect(sentFileInfo(sent[1]).webpify.convert).toBe(true);
+  });
+
+  it('places the strip in the full-width column outside the card grid (1 or more cards) and keeps the gear popover hidden until toggled', async () => {
+    install();
+    const single = pickFile(win, makeFile('only.png', 4000, 'image/png'));
+    const dialog1 = renderPendingModal426(win.document, [single]);
+    await flush();
+
+    const strip1 = dialog1.querySelector<HTMLElement>('[data-webpify-strip]')!;
+    expect(strip1).not.toBeNull();
+    expect(strip1.closest('[data-grid-item]')).toBeNull();
+    expect(strip1.closest('[data-grid]')).toBeNull();
+    expect(strip1.parentElement).toBe(dialog1.querySelector('[data-column]'));
+
+    const pop1 = strip1.querySelector<HTMLElement>('[data-webpify-popover]')!;
+    expect(pop1.hidden).toBe(true);
+    expect(pop1.style.display).toBe('none');
+
+    const gear1 = strip1.querySelector<HTMLButtonElement>('[data-webpify-gear]')!;
+    gear1.click();
+    expect(pop1.hidden).toBe(false);
+    expect(pop1.style.display).toBe('flex');
+
+    gear1.click();
+    expect(pop1.hidden).toBe(true);
+    expect(pop1.style.display).toBe('none');
+
+    // Also verify with multiple cards in the 4.26.2 grid
+    const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
+    const b = pickFile(win, makeFile('b.jpg', 4000, 'image/jpeg'));
+    const dialog2 = renderPendingModal426(win.document, [a, b]);
+    await flush();
+
+    const strip2 = dialog2.querySelector<HTMLElement>('[data-webpify-strip]')!;
+    expect(strip2.closest('[data-grid-item]')).toBeNull();
+    expect(strip2.closest('[data-grid]')).toBeNull();
+    expect(strip2.parentElement).toBe(dialog2.querySelector('[data-column]'));
+  });
+
+  it('closes the gear popover on outside pointerdown, Escape, and Compare click, and cleans up scroll/resize listeners', async () => {
+    const post = vi.fn(async () => ({
+      data: {
+        status: 'converted',
+        image: 'data:image/webp;base64,AAAA',
+        mime: 'image/webp',
+        originalBytes: 4000,
+        outputBytes: 1000,
+        width: 100,
+        height: 100,
+        mode: 'lossy',
+        quality: 80,
+        skipReason: null,
+      },
+    }));
+    uninstall = installUploadModal({
+      win,
+      api: { ...fakeApi({ '/webpify/upload-defaults': uploadDefaultsResponse() }), post },
+      getLocale: () => 'en',
+    });
+
+    const a = pickFile(win, makeFile('hero.png', 4000, 'image/png'));
+    const dialog = renderPendingModal426(win.document, [a]);
+    await flush();
+
+    const gear = dialog.querySelector<HTMLButtonElement>('[data-webpify-gear]')!;
+    const pop = dialog.querySelector<HTMLElement>('[data-webpify-popover]')!;
+    const compareBtn = dialog.querySelector<HTMLButtonElement>('[data-webpify-compare]')!;
+    const modalBody = dialog.querySelector<HTMLElement>('[data-body]')!;
+
+    let rectTop = 100;
+    const rectSpy = vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: rectTop, bottom: rectTop + 30, left: 500, right: 540, width: 40, height: 30, x: 500, y: rectTop, toJSON: () => ({}) }) as DOMRect,
+    );
+
+    // 1. Open popover -> pointerdown inside keeps it open, outside closes it.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.display).toBe('flex');
+    expect(pop.style.top).toBe('134px');
+
+    // Reposition updates on modal scroll container and window resize while open.
+    rectTop = 160;
+    modalBody.dispatchEvent(new win.Event('scroll'));
+    expect(pop.style.top).toBe('194px');
+
+    rectTop = 120;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(pop.style.top).toBe('154px');
+
+    pop.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(false);
+
+    dialog.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
+
+    // Listeners were removed on close -> further scroll/resize does not call getBoundingClientRect.
+    rectSpy.mockClear();
+    modalBody.dispatchEvent(new win.Event('scroll'));
+    win.dispatchEvent(new win.Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    // 2. Escape closes the popover and stops propagation.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    const parentKeydown = vi.fn();
+    dialog.addEventListener('keydown', parentKeydown);
+    win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(parentKeydown).not.toHaveBeenCalled();
+
+    // 3. Pressing Compare closes the popover.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    compareBtn.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    // 4. Uninstalling while popover is open removes listeners cleanly.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    rectSpy.mockClear();
+    uninstall();
+    modalBody.dispatchEvent(new win.Event('scroll'));
+    win.dispatchEvent(new win.Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
   });
 });

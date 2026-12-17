@@ -143,12 +143,29 @@ describe('upload modal Comparison dialog (v4)', () => {
     const cmp = win.document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
     const sliderTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="slider"]')!;
     const sideTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+    const sliderView = cmp.querySelector<HTMLElement>('[data-webpify-comparison-view="slider"]')!;
+    const sideView = cmp.querySelector<HTMLElement>('[data-webpify-comparison-view="side-by-side"]')!;
+
+    expect(sliderView.hidden).toBe(false);
+    expect(sliderView.style.display).toBe('flex');
+    expect(sideView.hidden).toBe(true);
+    expect(sideView.style.display).toBe('none');
 
     sideTab.click();
     expect(sideTab.getAttribute('aria-selected')).toBe('true');
     expect(sliderTab.getAttribute('aria-selected')).toBe('false');
-    expect(cmp.querySelector<HTMLElement>('[data-webpify-comparison-view="side-by-side"]')!.hidden).toBe(false);
-    expect(cmp.querySelector<HTMLElement>('[data-webpify-comparison-view="slider"]')!.hidden).toBe(true);
+    expect(sideView.hidden).toBe(false);
+    expect(sideView.style.display).toBe('grid');
+    expect(sliderView.hidden).toBe(true);
+    expect(sliderView.style.display).toBe('none');
+
+    sliderTab.click();
+    expect(sliderTab.getAttribute('aria-selected')).toBe('true');
+    expect(sideTab.getAttribute('aria-selected')).toBe('false');
+    expect(sliderView.hidden).toBe(false);
+    expect(sliderView.style.display).toBe('flex');
+    expect(sideView.hidden).toBe(true);
+    expect(sideView.style.display).toBe('none');
 
     const imgs = () => Array.from(cmp.querySelectorAll<HTMLImageElement>('[data-webpify-comparison-img]'));
     expect(imgs().length).toBeGreaterThanOrEqual(2);
@@ -274,5 +291,42 @@ describe('upload modal Comparison dialog (v4)', () => {
       maxWidth: 1024,
       maxHeight: null,
     });
+  });
+
+  it('sets pointer-events:auto when body has pointer-events:none and prevents pointerdown/mousedown/focusin from dismissing an underlying Radix modal', async () => {
+    win.document.body.style.pointerEvents = 'none';
+    const post = vi.fn(async () => ({ data: CONVERTED_PREVIEW }));
+    uninstall = installUploadModal({
+      win,
+      api: { ...fakeApi({ '/webpify/upload-defaults': uploadDefaultsResponse() }), post },
+      getLocale: () => 'en',
+    });
+
+    const hero = pickFile(win, makeFile('hero.png', 100_000, 'image/png'));
+    const uploadDialog = renderPendingModal(win.document, [hero]);
+    await flush();
+
+    uploadDialog.querySelector<HTMLButtonElement>('[data-webpify-compare]')!.click();
+    await flush();
+
+    const cmp = win.document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+    expect(cmp.style.pointerEvents).toBe('auto');
+
+    const outsideDismiss = vi.fn();
+    win.document.addEventListener('pointerdown', outsideDismiss);
+    win.document.addEventListener('mousedown', outsideDismiss);
+    win.document.addEventListener('focusin', outsideDismiss);
+    try {
+      const sideTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+      sideTab.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+      sideTab.dispatchEvent(new win.Event('mousedown', { bubbles: true }));
+      sideTab.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+      expect(outsideDismiss).not.toHaveBeenCalled();
+    } finally {
+      win.document.removeEventListener('pointerdown', outsideDismiss);
+      win.document.removeEventListener('mousedown', outsideDismiss);
+      win.document.removeEventListener('focusin', outsideDismiss);
+      win.document.body.style.pointerEvents = '';
+    }
   });
 });

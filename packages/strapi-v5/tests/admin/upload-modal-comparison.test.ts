@@ -167,13 +167,31 @@ describe('upload modal Comparison dialog (v5 legacy)', () => {
     const dialog = document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
     const sliderTab = dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="slider"]')!;
     const sideTab = dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+    const sliderView = dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="slider"]')!;
+    const sideView = dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="side-by-side"]')!;
+
+    expect(sliderView.hidden).toBe(false);
+    expect(sliderView.style.display).toBe('flex');
+    expect(sideView.hidden).toBe(true);
+    expect(sideView.style.display).toBe('none');
 
     // Switch to side-by-side.
     sideTab.click();
     expect(sideTab.getAttribute('aria-selected')).toBe('true');
     expect(sliderTab.getAttribute('aria-selected')).toBe('false');
-    expect(dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="side-by-side"]')!.hidden).toBe(false);
-    expect(dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="slider"]')!.hidden).toBe(true);
+    expect(sideView.hidden).toBe(false);
+    expect(sideView.style.display).toBe('grid');
+    expect(sliderView.hidden).toBe(true);
+    expect(sliderView.style.display).toBe('none');
+
+    // Switch back to slider.
+    sliderTab.click();
+    expect(sliderTab.getAttribute('aria-selected')).toBe('true');
+    expect(sideTab.getAttribute('aria-selected')).toBe('false');
+    expect(sliderView.hidden).toBe(false);
+    expect(sliderView.style.display).toBe('flex');
+    expect(sideView.hidden).toBe(true);
+    expect(sideView.style.display).toBe('none');
 
     // Zoom: fit (default) -> 100% -> 200% applies to both original and WebP images.
     const imgs = () => Array.from(dialog.querySelectorAll<HTMLImageElement>('[data-webpify-comparison-img]'));
@@ -301,5 +319,36 @@ describe('upload modal Comparison dialog (v5 legacy)', () => {
       { convert: true, quality: 65, lossless: true, metadata: 'keep-icc', maxWidth: 1024, maxHeight: null },
       { convert: true, quality: 65, lossless: true, metadata: 'keep-icc', maxWidth: 1024, maxHeight: null },
     ]);
+  });
+
+  it('sets pointer-events:auto when body has pointer-events:none and prevents pointerdown/mousedown/focusin from dismissing an underlying Radix modal', async () => {
+    document.body.style.pointerEvents = 'none';
+    const renderPreview = vi.fn(async () => CONVERTED_PREVIEW);
+    handle = attachUploadModal({ locale: 'en', loadDefaults: async () => DEFAULTS, renderPreview });
+    await tick();
+
+    await openLegacyModal([png('hero.png')]);
+    document.querySelector<HTMLButtonElement>('[data-webpify="compare"]')!.click();
+    await tick();
+
+    const cmp = document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+    expect(cmp.style.pointerEvents).toBe('auto');
+
+    const outsideDismiss = vi.fn();
+    document.addEventListener('pointerdown', outsideDismiss);
+    document.addEventListener('mousedown', outsideDismiss);
+    document.addEventListener('focusin', outsideDismiss);
+    try {
+      const sideTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+      sideTab.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      sideTab.dispatchEvent(new Event('mousedown', { bubbles: true }));
+      sideTab.dispatchEvent(new Event('focusin', { bubbles: true }));
+      expect(outsideDismiss).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('pointerdown', outsideDismiss);
+      document.removeEventListener('mousedown', outsideDismiss);
+      document.removeEventListener('focusin', outsideDismiss);
+      document.body.style.pointerEvents = '';
+    }
   });
 });

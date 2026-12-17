@@ -59,6 +59,39 @@ export function renderPendingModal(doc: Document, files: FakeFile[]): HTMLElemen
   return dialog;
 }
 
+/**
+ * Renders the Strapi 4.26.2 pending-step modal where each card `<article>`
+ * itself carries `role="button"` inside its own grid-item cell.
+ */
+export function renderPendingModal426(doc: Document, files: FakeFile[]): HTMLElement {
+  doc.body.innerHTML = '';
+  const dialog = doc.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.innerHTML = `
+    <form>
+      <div><h2 id="title">Add new assets</h2></div>
+      <div data-body>
+        <div data-column>
+          <div data-header-row><p>${files.length} assets ready to upload</p><button type="button">Add new assets</button></div>
+          <div data-grid style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">
+            ${files
+              .map(
+                (f) => `<div data-grid-item><article role="button" tabindex="-1">
+                  <div data-card-header><img src="${f.blobUrl}" alt=""></div>
+                  <div><div><h2>${f.file.name}</h2><div><span>${f.file.name.split('.').pop()}</span></div></div></div>
+                </article></div>`,
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+      <div><button type="button">Cancel</button><button type="submit">Upload</button></div>
+    </form>`;
+  doc.body.appendChild(dialog);
+  return dialog;
+}
+
 export interface SentRequest {
   method: string;
   url: string;

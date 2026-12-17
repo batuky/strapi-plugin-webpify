@@ -92,7 +92,7 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
   backdrop.setAttribute('aria-label', t('comparison.title', { name: props.fileName }));
   if (props.rootAttr) backdrop.setAttribute(props.rootAttr[0], props.rootAttr[1]);
   backdrop.style.cssText =
-    'position:fixed;inset:0;z-index:9999;background:rgba(33,33,52,.65);display:flex;align-items:center;' +
+    'position:fixed;inset:0;z-index:9999;pointer-events:auto;background:rgba(33,33,52,.65);display:flex;align-items:center;' +
     'justify-content:center;padding:24px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;color:#32324d;';
 
   const modal = doc.createElement('div');
@@ -389,7 +389,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       `padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;border:1px solid ${!isSlider ? '#4945ff' : '#dcdce4'};` +
       `background:${!isSlider ? '#4945ff' : '#fff'};color:${!isSlider ? '#fff' : '#32324d'};`;
     sliderView.hidden = !isSlider;
+    sliderView.style.display = isSlider ? 'flex' : 'none';
     sideView.hidden = isSlider;
+    sideView.style.display = isSlider ? 'none' : 'grid';
   };
 
   const applyZoom = () => {
@@ -434,7 +436,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       sliderWebpImg.src = result.image;
       webpPane.img.src = result.image;
       sliderWebpImg.hidden = false;
+      sliderWebpImg.style.display = 'block';
       webpPane.img.hidden = false;
+      webpPane.img.style.display = 'block';
 
       const pct = result.originalBytes > 0
         ? Math.round(((result.originalBytes - result.outputBytes) / result.originalBytes) * 100)
@@ -446,7 +450,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       sliderWebpImg.removeAttribute('src');
       webpPane.img.removeAttribute('src');
       sliderWebpImg.hidden = true;
+      sliderWebpImg.style.display = 'none';
       webpPane.img.hidden = true;
+      webpPane.img.style.display = 'none';
       savingsVal.textContent = '—';
       webpSizeVal.textContent = '—';
       resolutionVal.textContent = '—';
@@ -512,7 +518,11 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
   };
   win.addEventListener('keydown', onKeyDown, true);
 
-  backdrop.addEventListener('keydown', (e) => e.stopPropagation());
+  const stopOutside = (e: Event) => e.stopPropagation();
+  backdrop.addEventListener('keydown', stopOutside);
+  backdrop.addEventListener('pointerdown', stopOutside);
+  backdrop.addEventListener('mousedown', stopOutside);
+  backdrop.addEventListener('focusin', stopOutside);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
       e.preventDefault();
