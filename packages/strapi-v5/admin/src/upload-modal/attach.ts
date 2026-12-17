@@ -249,7 +249,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     scan();
   };
 
-  const buildStrip = (): HTMLElement => {
+  const buildStrip = (dialog: HTMLElement): HTMLElement => {
     const strip = el('div', 'strip');
     strip.style.cssText =
       'display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;box-sizing:border-box;grid-column:1 / -1;' +
@@ -280,29 +280,56 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     gear.textContent = '⚙';
 
     activePopover?.remove();
-    const pop = el('div', 'popover', document.body);
+    const pop = el('div', 'popover', dialog);
     pop.hidden = true;
     pop.style.cssText =
       'position:fixed;right:8px;top:0;z-index:10000;pointer-events:auto;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
       'padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
-    const stopRadixDismiss = (e: Event) => e.stopPropagation();
-    pop.addEventListener('pointerdown', stopRadixDismiss);
-    pop.addEventListener('mousedown', stopRadixDismiss);
-    pop.addEventListener('focusin', stopRadixDismiss);
-    pop.addEventListener('keydown', stopRadixDismiss);
+    pop.addEventListener('keydown', (e) => e.stopPropagation());
     activePopover = pop;
 
     let listenersAttached = false;
+    const margin = 8;
+    const gap = 4;
     const positionPopover = () => {
-      const rect = gear.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      if (rect.width > 0 && rect.height > 0 && vw > 0 && vh > 0) {
-        pop.style.position = 'fixed';
-        pop.style.right = `${Math.max(8, vw - rect.right)}px`;
-        pop.style.top = `${Math.min(rect.bottom + 4, Math.max(8, vh - 320))}px`;
-        pop.style.marginTop = '0';
+      const gearRect = gear.getBoundingClientRect();
+      const dialogRect = dialog.getBoundingClientRect();
+      if (gearRect.width <= 0 || gearRect.height <= 0) return;
+
+      const hasDialogBox = dialogRect.width > 0 && dialogRect.height > 0;
+      const containerW = hasDialogBox ? dialogRect.width : window.innerWidth;
+      const containerH = hasDialogBox ? dialogRect.height : window.innerHeight;
+      if (containerW <= 0 || containerH <= 0) return;
+
+      const originX = hasDialogBox ? dialogRect.left : 0;
+      const originY = hasDialogBox ? dialogRect.top : 0;
+
+      const popW = pop.offsetWidth || 280;
+      const popH = pop.offsetHeight || 348;
+      const maxH = Math.max(120, containerH - margin * 2);
+      const effectiveH = Math.min(popH, maxH);
+
+      const gearTop = gearRect.top - originY;
+      const gearBottom = gearRect.bottom - originY;
+      const gearRight = gearRect.right - originX;
+
+      const spaceBelow = containerH - gearBottom - margin - gap;
+      const spaceAbove = gearTop - margin - gap;
+
+      let top: number;
+      if (spaceBelow >= effectiveH || spaceBelow >= spaceAbove) {
+        top = Math.min(gearBottom + gap, Math.max(margin, containerH - effectiveH - margin));
+      } else {
+        top = Math.max(margin, gearTop - gap - effectiveH);
       }
+      const left = Math.max(margin, Math.min(gearRight - popW, containerW - popW - margin));
+
+      pop.style.position = 'fixed';
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.right = 'auto';
+      pop.style.top = `${Math.round(top)}px`;
+      pop.style.maxHeight = `${Math.round(maxH)}px`;
+      pop.style.marginTop = '0';
     };
     const onPointerDown = (e: Event) => {
       const target = e.target as Node | null;
@@ -670,7 +697,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       }
       let strip = dialog.querySelector<HTMLElement>(`[${MARK}="strip"]`);
       if (!strip) {
-        strip = buildStrip();
+        strip = buildStrip(dialog);
         if (directCards.length) {
           let anchor: HTMLElement | null = directCards[0]!.parentElement;
           while (

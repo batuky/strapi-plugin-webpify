@@ -568,14 +568,14 @@ describe('upload modal (v5 legacy)', () => {
     expect(infos(fd).map((i) => i.webpify.convert)).toEqual([true, false]);
   });
 
-  it('portals the ⚙ popover outside a transformed overflow-hidden Radix dialog with pointer-events:auto and does not dismiss the dialog on inside interaction', async () => {
+  it('mounts the ⚙ popover inside [role="dialog"] (within Radix FocusScope), keeps number input focus, and positions/clamps/flips relative to the dialog rect', async () => {
     document.body.style.pointerEvents = 'none';
     try {
       await attach();
       document.body.innerHTML = `
         <div role="dialog" data-state="open" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);overflow:hidden">
           <form>
-            <div data-body>
+            <div data-body style="overflow-y:auto">
               <input type="file" multiple />
               <div data-header-row><p>1 asset ready to upload</p></div>
               <div data-grid style="display:grid"></div>
@@ -583,6 +583,7 @@ describe('upload modal (v5 legacy)', () => {
           </form>
         </div>`;
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const modalBody = dialog.querySelector<HTMLElement>('[data-body]')!;
       const files = [png('hero.png', 4000)];
       const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
       Object.defineProperty(input, 'files', { value: files, configurable: true });
@@ -594,26 +595,55 @@ describe('upload modal (v5 legacy)', () => {
       const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
       const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
       expect(pop).not.toBeNull();
-      // Must NOT live inside the transformed/overflow-hidden dialog
-      expect(dialog.contains(pop)).toBe(false);
-      expect(pop.parentElement).toBe(document.body);
+      // Must live inside [role="dialog"] (Radix FocusScope) and outside the scrollable body
+      expect(dialog.contains(pop)).toBe(true);
+      expect(pop.parentElement).toBe(dialog);
+      expect(modalBody.contains(pop)).toBe(false);
       expect(pop.style.pointerEvents).toBe('auto');
 
-      // Open popover and simulate Radix document-level DismissableLayer listeners
-      const radixDismiss = vi.fn();
-      document.addEventListener('pointerdown', radixDismiss);
-      document.addEventListener('focusin', radixDismiss);
+      // Mock dialog rect (300, 200, 800x600) and gear rect
+      vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(
+        { left: 300, top: 200, right: 1100, bottom: 800, width: 800, height: 600, x: 300, y: 200, toJSON: () => ({}) } as DOMRect,
+      );
+      let gearRect = { left: 1030, top: 300, right: 1060, bottom: 324, width: 30, height: 24, x: 1030, y: 300, toJSON: () => ({}) } as DOMRect;
+      vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(() => gearRect);
+
+      // Simulate Radix FocusScope trap: redirects focus back to gear if focus leaves dialog
+      const focusScopeTrap = (e: FocusEvent) => {
+        const target = e.target as Node | null;
+        if (target && !dialog.contains(target)) gear.focus();
+      };
+      document.addEventListener('focusin', focusScopeTrap, true);
       try {
         gear.click();
         expect(pop.hidden).toBe(false);
+        // Dialog-relative below gear: top = (324 - 200) + 4 = 128px; left = (1060 - 300) - 280 = 480px
+        expect(pop.style.top).toBe('128px');
+        expect(pop.style.left).toBe('480px');
+
+        // Number inputs stay focused under Radix FocusScope and accept typed values
         const mw = pop.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!;
-        mw.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-        mw.dispatchEvent(new Event('focusin', { bubbles: true }));
-        expect(radixDismiss).not.toHaveBeenCalled();
-        expect(pop.hidden).toBe(false);
+        const mh = pop.querySelector<HTMLInputElement>('[data-webpify="max-height"]')!;
+        mw.focus();
+        expect(document.activeElement).toBe(mw);
+        mw.value = '400';
+        mw.dispatchEvent(new Event('input', { bubbles: true }));
+        mh.focus();
+        expect(document.activeElement).toBe(mh);
+        mh.value = '300';
+        mh.dispatchEvent(new Event('input', { bubbles: true }));
+
+        const fd = upload(files);
+        expect(infos(fd)[0].webpify).toMatchObject({ maxWidth: 400, maxHeight: 300 });
+
+        // Near bottom & left of dialog -> flips above gear and clamps left to margin (8px)
+        gearRect = { left: 320, top: 720, right: 350, bottom: 744, width: 30, height: 24, x: 320, y: 720, toJSON: () => ({}) } as DOMRect;
+        window.dispatchEvent(new Event('resize'));
+        // gearTop = 520, popH default = 348 -> top = 520 - 4 - 348 = 168px; left clamped to 8px
+        expect(pop.style.top).toBe('168px');
+        expect(pop.style.left).toBe('8px');
       } finally {
-        document.removeEventListener('pointerdown', radixDismiss);
-        document.removeEventListener('focusin', radixDismiss);
+        document.removeEventListener('focusin', focusScopeTrap, true);
       }
     } finally {
       document.body.style.pointerEvents = '';
