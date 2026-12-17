@@ -1,7 +1,25 @@
 import { PluginIcon } from './components/PluginIcon';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
-import { attachUploadModal, type FolderInfo, type UploadDefaults } from './upload-modal/attach';
+import {
+  attachUploadModal,
+  type FolderInfo,
+  type UploadDefaults,
+  type UploadModalHandle,
+} from './upload-modal/attach';
+
+const NEW_MEDIA_LIBRARY_COMPONENTS = [
+  'future-global::upload-progress',
+  'media-library-file-drop-zone',
+] as const;
+
+let registeredComponents: Record<string, unknown> | undefined;
+let uploadModalHandle: UploadModalHandle | undefined;
+
+function hasNewMediaLibrary(components: Record<string, unknown> | undefined): boolean {
+  if (!components) return false;
+  return NEW_MEDIA_LIBRARY_COMPONENTS.some((name) => Boolean(components[name]));
+}
 
 const adminLocale = (): string => {
   try {
@@ -30,6 +48,7 @@ async function loadFolder(id: string): Promise<FolderInfo | null> {
 
 export default {
   register(app: any) {
+    registeredComponents = app?.library?.components;
     app.addMenuLink({
       to: `plugins/${PLUGIN_ID}`,
       icon: PluginIcon,
@@ -46,10 +65,15 @@ export default {
     });
     app.registerPlugin?.({ id: PLUGIN_ID, name: PLUGIN_ID });
   },
-  bootstrap() {
+  bootstrap(app?: any) {
     // Variant A strip/badges in the legacy upload modal; the new Media Library gets no UI (ADR 0004).
     try {
-      if (typeof document !== 'undefined') attachUploadModal({ locale: adminLocale(), loadDefaults, loadFolder });
+      uploadModalHandle?.dispose();
+      uploadModalHandle = undefined;
+      if (hasNewMediaLibrary(app?.library?.components ?? registeredComponents)) return;
+      if (typeof document !== 'undefined') {
+        uploadModalHandle = attachUploadModal({ locale: adminLocale(), loadDefaults, loadFolder });
+      }
     } catch {
       /* the plugin must never break the admin */
     }
