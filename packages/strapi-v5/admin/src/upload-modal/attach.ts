@@ -1,6 +1,6 @@
 import { messagesFor } from '../translations';
 import { getTranslation } from '../pluginId';
-import { wrapXhr, type FileChoice } from './xhr';
+import { wrapXhr, type FileChoice, type MetadataMode } from './xhr';
 
 /**
  * Variant A upload UI for the v5 LEGACY Media Library modal (ADR 0004): a strip at the top of the
@@ -11,6 +11,10 @@ import { wrapXhr, type FileChoice } from './xhr';
 export interface UploadDefaults {
   convertOnUpload: boolean;
   quality: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
   excludedFolders: string[];
 }
 
@@ -44,15 +48,37 @@ interface Prefs {
   remember: boolean;
   convert: boolean;
   quality: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
 }
 
 interface Session {
   convert: boolean;
   quality: number;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
   remember: boolean;
   choices: Map<File, boolean>;
   touched: boolean;
 }
+
+const parsePositiveIntOrNull = (raw: string): number | null => {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+};
+const validDim = (v: unknown): number | null | undefined => {
+  if (v === null) return null;
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1) return v;
+  return undefined;
+};
+const validMetadata = (v: unknown): MetadataMode | undefined =>
+  v === 'strip' || v === 'keep-icc' ? v : undefined;
 
 const readPrefs = (): Prefs | undefined => {
   try {
@@ -65,7 +91,18 @@ const readPrefs = (): Prefs | undefined => {
 const writePrefs = (s: Session) => {
   try {
     if (s.remember) {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ remember: true, convert: s.convert, quality: s.quality }));
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          remember: true,
+          convert: s.convert,
+          quality: s.quality,
+          lossless: s.lossless,
+          metadata: s.metadata,
+          maxWidth: s.maxWidth,
+          maxHeight: s.maxHeight,
+        }),
+      );
     } else {
       localStorage.removeItem(PREFS_KEY);
     }
@@ -153,7 +190,14 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     if (!session) return undefined;
     const convert = session.choices.get(file);
     if (convert === undefined) return undefined;
-    return convert ? { convert: true, quality: session.quality } : { convert: false };
+    return {
+      convert,
+      quality: session.quality,
+      lossless: session.lossless,
+      metadata: session.metadata,
+      maxWidth: session.maxWidth,
+      maxHeight: session.maxHeight,
+    };
   };
   const unwrapXhr = wrapXhr(XMLHttpRequest.prototype, { choiceFor });
 
@@ -232,9 +276,10 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     const pop = el('div', 'popover', strip);
     pop.hidden = true;
     pop.style.cssText =
-      'position:absolute;right:8px;top:100%;z-index:10;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;display:flex;flex-direction:column;gap:8px';
+      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:10;width:280px;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:flex;flex-direction:column;gap:10px';
     const qLabel = el('label', 'quality-label', pop);
-    const quality = el('input', 'quality', pop);
+    qLabel.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px';
+    const quality = el('input', 'quality', qLabel);
     quality.type = 'range';
     quality.min = '1';
     quality.max = '100';
@@ -245,8 +290,74 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       writePrefs(session);
       scan();
     });
-    qLabel.appendChild(quality);
+
+    const lGroup = el('div', 'lossless-group', pop);
+    const lLabel = el('label', 'lossless-label', lGroup);
+    lLabel.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px';
+    const lossless = el('input', 'lossless', lLabel);
+    lossless.type = 'checkbox';
+    el('span', 'lossless-text', lLabel);
+    const lHint = el('div', 'lossless-hint', lGroup);
+    lHint.style.cssText = 'color:#666687;font-size:11px;margin-top:2px';
+    lossless.addEventListener('change', () => {
+      if (!session) return;
+      session.lossless = lossless.checked;
+      writePrefs(session);
+      scan();
+    });
+
+    const mGroup = el('div', 'metadata-group', pop);
+    const mLabel = el('label', 'metadata-label', mGroup);
+    mLabel.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px';
+    el('span', 'metadata-text', mLabel);
+    const metadata = el('select', 'metadata', mLabel);
+    metadata.style.cssText = 'padding:4px 6px;border:1px solid #dcdce4;border-radius:4px;font-size:13px;background:#fff';
+    const optStrip = el('option', 'metadata-strip', metadata);
+    optStrip.value = 'strip';
+    const optIcc = el('option', 'metadata-keep-icc', metadata);
+    optIcc.value = 'keep-icc';
+    const mHint = el('div', 'metadata-hint', mGroup);
+    mHint.style.cssText = 'color:#666687;font-size:11px;margin-top:2px';
+    metadata.addEventListener('change', () => {
+      if (!session) return;
+      session.metadata = metadata.value === 'keep-icc' ? 'keep-icc' : 'strip';
+      writePrefs(session);
+      scan();
+    });
+
+    const dGroup = el('div', 'dimensions-group', pop);
+    const dTitle = el('div', 'dimensions-label', dGroup);
+    dTitle.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:4px';
+    const dRow = el('div', 'dimensions-row', dGroup);
+    dRow.style.cssText = 'display:flex;align-items:center;gap:6px';
+    const maxWidth = el('input', 'max-width', dRow);
+    maxWidth.type = 'number';
+    maxWidth.min = '1';
+    maxWidth.step = '1';
+    maxWidth.style.cssText = 'width:100%;padding:4px 6px;border:1px solid #dcdce4;border-radius:4px;font-size:13px';
+    const times = el('span', 'dimensions-sep', dRow);
+    times.textContent = '×';
+    times.style.cssText = 'color:#666687;font-size:13px';
+    const maxHeight = el('input', 'max-height', dRow);
+    maxHeight.type = 'number';
+    maxHeight.min = '1';
+    maxHeight.step = '1';
+    maxHeight.style.cssText = 'width:100%;padding:4px 6px;border:1px solid #dcdce4;border-radius:4px;font-size:13px';
+    const dHint = el('div', 'dimensions-hint', dGroup);
+    dHint.style.cssText = 'color:#666687;font-size:11px;margin-top:2px';
+    maxWidth.addEventListener('input', () => {
+      if (!session) return;
+      session.maxWidth = parsePositiveIntOrNull(maxWidth.value);
+      writePrefs(session);
+    });
+    maxHeight.addEventListener('input', () => {
+      if (!session) return;
+      session.maxHeight = parsePositiveIntOrNull(maxHeight.value);
+      writePrefs(session);
+    });
+
     const rLabel = el('label', 'remember-label', pop);
+    rLabel.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;border-top:1px solid #eaeaef;padding-top:8px';
     const remember = el('input', 'remember', rLabel);
     remember.type = 'checkbox';
     el('span', 'remember-text', rLabel);
@@ -281,6 +392,32 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     const qText = t('upload.strip.quality', { q: session.quality });
     if (qLabel.firstChild?.nodeType !== 3) qLabel.insertBefore(document.createTextNode(qText), qLabel.firstChild);
     else if (qLabel.firstChild.textContent !== qText) qLabel.firstChild.textContent = qText;
+
+    const l = strip.querySelector<HTMLInputElement>(`[${MARK}="lossless"]`)!;
+    if (l.checked !== session.lossless) l.checked = session.lossless;
+    setText(strip.querySelector(`[${MARK}="lossless-text"]`)!, t('upload.strip.lossless'));
+    setText(strip.querySelector(`[${MARK}="lossless-hint"]`)!, t('upload.strip.lossless.hint'));
+
+    setText(strip.querySelector(`[${MARK}="metadata-text"]`)!, t('upload.strip.metadata'));
+    setText(strip.querySelector(`[${MARK}="metadata-strip"]`)!, t('upload.strip.metadata.strip'));
+    setText(strip.querySelector(`[${MARK}="metadata-keep-icc"]`)!, t('upload.strip.metadata.keepIcc'));
+    setText(strip.querySelector(`[${MARK}="metadata-hint"]`)!, t('upload.strip.metadata.hint'));
+    const m = strip.querySelector<HTMLSelectElement>(`[${MARK}="metadata"]`)!;
+    if (m.value !== session.metadata) m.value = session.metadata;
+
+    setText(strip.querySelector(`[${MARK}="dimensions-label"]`)!, t('upload.strip.maxDimensions'));
+    setText(strip.querySelector(`[${MARK}="dimensions-hint"]`)!, t('upload.strip.maxDimensions.hint'));
+    const mw = strip.querySelector<HTMLInputElement>(`[${MARK}="max-width"]`)!;
+    setAttr(mw, 'placeholder', t('upload.strip.widthPlaceholder'));
+    setAttr(mw, 'aria-label', t('upload.strip.maxWidth'));
+    const mwStr = session.maxWidth === null ? '' : String(session.maxWidth);
+    if (document.activeElement !== mw && mw.value !== mwStr) mw.value = mwStr;
+    const mh = strip.querySelector<HTMLInputElement>(`[${MARK}="max-height"]`)!;
+    setAttr(mh, 'placeholder', t('upload.strip.heightPlaceholder'));
+    setAttr(mh, 'aria-label', t('upload.strip.maxHeight'));
+    const mhStr = session.maxHeight === null ? '' : String(session.maxHeight);
+    if (document.activeElement !== mh && mh.value !== mhStr) mh.value = mhStr;
+
     const r = strip.querySelector<HTMLInputElement>(`[${MARK}="remember"]`)!;
     if (r.checked !== session.remember) r.checked = session.remember;
     setText(strip.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
@@ -340,6 +477,11 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         const s: Session = {
           convert: excludedNow ? false : prefs ? prefs.convert : defaults.convertOnUpload,
           quality: prefs ? prefs.quality : defaults.quality,
+          lossless: typeof prefs?.lossless === 'boolean' ? prefs.lossless : !!defaults.lossless,
+          metadata: validMetadata(prefs?.metadata) ?? validMetadata(defaults.metadata) ?? 'strip',
+          maxWidth: validDim(prefs?.maxWidth) !== undefined ? validDim(prefs?.maxWidth)! : (validDim(defaults.maxWidth) ?? null),
+          maxHeight:
+            validDim(prefs?.maxHeight) !== undefined ? validDim(prefs?.maxHeight)! : (validDim(defaults.maxHeight) ?? null),
           remember: !!prefs,
           choices: new Map(),
           touched: false,

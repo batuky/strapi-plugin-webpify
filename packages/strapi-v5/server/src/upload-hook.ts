@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { configureSharp, convertImage } from '@strapi-plugin-webpify/core';
+import { configureSharp, convertImage, type MetadataMode } from '@strapi-plugin-webpify/core';
 import { decideUpload, type UploadChoice } from './decision';
 import { resolveSettings } from './settings';
 
@@ -18,6 +18,14 @@ interface PendingChoice {
 const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
+const validLossless = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+const validMetadata = (v: unknown): MetadataMode | undefined =>
+  v === 'strip' || v === 'keep-icc' ? v : undefined;
+const resolveMaxDim = (raw: unknown, fallback: number | null): number | undefined => {
+  if (raw === null) return undefined;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) return raw;
+  return fallback ?? undefined;
+};
 
 /**
  * Temp filepaths of WebP copies already encoded by bulk conversion. Without bypassing Strapi's
@@ -137,12 +145,12 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
-      lossless: settings.lossless,
+      lossless: validLossless(request.choice?.lossless) ?? settings.lossless,
       effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
-      metadata: settings.metadata,
-      maxWidth: settings.maxWidth ?? undefined,
-      maxHeight: settings.maxHeight ?? undefined,
+      metadata: validMetadata(request.choice?.metadata) ?? settings.metadata,
+      maxWidth: resolveMaxDim(request.choice?.maxWidth, settings.maxWidth),
+      maxHeight: resolveMaxDim(request.choice?.maxHeight, settings.maxHeight),
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
     });

@@ -150,6 +150,10 @@ export async function readUploadDefaults(strapi: any) {
   return {
     convertOnUpload: effective.convertOnUpload,
     quality: effective.quality,
+    lossless: effective.lossless,
+    metadata: effective.metadata,
+    maxWidth: effective.maxWidth,
+    maxHeight: effective.maxHeight,
     excludedFolders: effective.excludedFolders,
   };
 }

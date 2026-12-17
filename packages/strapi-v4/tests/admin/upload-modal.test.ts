@@ -42,7 +42,17 @@ describe('upload modal strip: request carries the choice', () => {
 
     uploadRequest(win, png.file);
 
-    expect(sentFileInfo(sent[0])).toMatchObject({ name: 'hero.png', webpify: { convert: true, quality: 80 } });
+    expect(sentFileInfo(sent[0])).toMatchObject({
+      name: 'hero.png',
+      webpify: {
+        convert: true,
+        quality: 80,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: null,
+        maxHeight: null,
+      },
+    });
   });
 
   it('shows the strip at the top of the modal body with an n/total counter', async () => {
@@ -118,7 +128,78 @@ describe('upload modal strip: request carries the choice', () => {
     range.dispatchEvent(new win.Event('input', { bubbles: true }));
     uploadRequest(win, a.file);
 
-    expect(sentFileInfo(sent[0]).webpify).toEqual({ convert: true, quality: 60 });
+    expect(sentFileInfo(sent[0]).webpify).toEqual({
+      convert: true,
+      quality: 60,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
+    });
+  });
+
+  it('pre-fills the gear menu from upload-defaults with hints and sends updated Conversion options for every file', async () => {
+    install({
+      '/webpify/upload-defaults': uploadDefaultsResponse({
+        quality: 75,
+        lossless: true,
+        metadata: 'keep-icc',
+        maxWidth: 1920,
+        maxHeight: 1080,
+      }),
+    });
+    const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
+    const b = pickFile(win, makeFile('b.jpg', 4000, 'image/jpeg'));
+    const dialog = renderPendingModal(win.document, [a, b]);
+    await flush();
+
+    dialog.querySelector<HTMLElement>('[data-webpify-gear]')!.click();
+    const pop = dialog.querySelector<HTMLElement>('[data-webpify-popover]')!;
+    expect(pop.hidden).toBe(false);
+
+    const lossless = pop.querySelector<HTMLInputElement>('[data-webpify-lossless]')!;
+    const metadata = pop.querySelector<HTMLSelectElement>('[data-webpify-metadata]')!;
+    const maxWidth = pop.querySelector<HTMLInputElement>('[data-webpify-max-width]')!;
+    const maxHeight = pop.querySelector<HTMLInputElement>('[data-webpify-max-height]')!;
+
+    expect(lossless.checked).toBe(true);
+    expect(metadata.value).toBe('keep-icc');
+    expect(maxWidth.value).toBe('1920');
+    expect(maxHeight.value).toBe('1080');
+    expect(pop.textContent).toMatch(/PNG/i);
+    expect(pop.textContent).toMatch(/permanent/i);
+
+    lossless.checked = false;
+    lossless.dispatchEvent(new win.Event('change', { bubbles: true }));
+    metadata.value = 'strip';
+    metadata.dispatchEvent(new win.Event('change', { bubbles: true }));
+    maxWidth.value = '1280';
+    maxWidth.dispatchEvent(new win.Event('input', { bubbles: true }));
+    maxHeight.value = '';
+    maxHeight.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    // Per-file badge still controls only convert.
+    dialog.querySelectorAll<HTMLElement>('[data-webpify-badge]')[1]!.click();
+
+    uploadRequest(win, a.file);
+    uploadRequest(win, b.file);
+
+    expect(sentFileInfo(sent[0]).webpify).toEqual({
+      convert: true,
+      quality: 75,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: 1280,
+      maxHeight: null,
+    });
+    expect(sentFileInfo(sent[1]).webpify).toEqual({
+      convert: false,
+      quality: 75,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: 1280,
+      maxHeight: null,
+    });
   });
 
   it('leaves non-convertible files and metadata-only / replace requests alone', async () => {

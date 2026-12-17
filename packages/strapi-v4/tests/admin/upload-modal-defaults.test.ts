@@ -54,8 +54,47 @@ describe('remembered choice', () => {
     const second = await openModal();
     uploadRequest(win, second.a.file);
 
-    expect(sentFileInfo(sent[0]).webpify).toEqual({ convert: false, quality: 55 });
+    expect(sentFileInfo(sent[0]).webpify).toEqual({
+      convert: false,
+      quality: 55,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
+    });
     expect(second.dialog.querySelector('[data-webpify-toggle]')!.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('persists and restores lossless, metadata, maxWidth and maxHeight when "remember my choice" is on', async () => {
+    const first = await openModal();
+    const lossless = first.dialog.querySelector<HTMLInputElement>('[data-webpify-lossless]')!;
+    lossless.checked = true;
+    lossless.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const metadata = first.dialog.querySelector<HTMLSelectElement>('[data-webpify-metadata]')!;
+    metadata.value = 'keep-icc';
+    metadata.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const maxWidth = first.dialog.querySelector<HTMLInputElement>('[data-webpify-max-width]')!;
+    maxWidth.value = '1600';
+    maxWidth.dispatchEvent(new win.Event('input', { bubbles: true }));
+    const maxHeight = first.dialog.querySelector<HTMLInputElement>('[data-webpify-max-height]')!;
+    maxHeight.value = '900';
+    maxHeight.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    const second = await openModal();
+    expect(second.dialog.querySelector<HTMLInputElement>('[data-webpify-lossless]')!.checked).toBe(true);
+    expect(second.dialog.querySelector<HTMLSelectElement>('[data-webpify-metadata]')!.value).toBe('keep-icc');
+    expect(second.dialog.querySelector<HTMLInputElement>('[data-webpify-max-width]')!.value).toBe('1600');
+    expect(second.dialog.querySelector<HTMLInputElement>('[data-webpify-max-height]')!.value).toBe('900');
+
+    uploadRequest(win, second.a.file);
+    expect(sentFileInfo(sent[0]).webpify).toEqual({
+      convert: true,
+      quality: 80,
+      lossless: true,
+      metadata: 'keep-icc',
+      maxWidth: 1600,
+      maxHeight: 900,
+    });
   });
 
   it('falls back to the configured default once "remember my choice" is switched off', async () => {
@@ -68,7 +107,14 @@ describe('remembered choice', () => {
     const second = await openModal();
     uploadRequest(win, second.a.file);
 
-    expect(sentFileInfo(sent[0]).webpify).toEqual({ convert: true, quality: 80 });
+    expect(sentFileInfo(sent[0]).webpify).toEqual({
+      convert: true,
+      quality: 80,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
+    });
   });
 });
 

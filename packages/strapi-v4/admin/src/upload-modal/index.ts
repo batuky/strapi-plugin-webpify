@@ -8,7 +8,7 @@
  */
 import en from '../translations/en.json';
 import tr from '../translations/tr.json';
-import { buildBadge, buildStrip, paintBadge, type Strip, type StripView, type Translate } from './ui';
+import { buildBadge, buildStrip, paintBadge, type MetadataMode, type Strip, type StripView, type Translate } from './ui';
 
 export interface UploadModalApi {
   /** Resolves with the parsed JSON body (Strapi's `{ data: ... }` envelope). */
@@ -25,6 +25,10 @@ export interface UploadModalDeps {
 interface Settings {
   convertOnUpload: boolean;
   quality: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
   excludedFolders: Array<number | string>;
 }
 
@@ -37,10 +41,18 @@ interface Session {
   /** null until the settings are known: requests are then left to the server default. */
   defaultConvert: boolean | null;
   quality: number | undefined;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
   remember: boolean;
   excluded: boolean;
   touchedConvert: boolean;
   touchedQuality: boolean;
+  touchedLossless: boolean;
+  touchedMetadata: boolean;
+  touchedMaxWidth: boolean;
+  touchedMaxHeight: boolean;
   /** Settings could not be read: strip and badges are removed and requests are left alone. */
   unavailable?: boolean;
 }
@@ -49,7 +61,18 @@ interface Prefs {
   remember?: boolean;
   convert?: boolean;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
 }
+
+const validDim = (v: unknown): number | null | undefined => {
+  if (v === null) return null;
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1) return v;
+  return undefined;
+};
+const validMetadata = (v: unknown): MetadataMode | undefined => (v === 'strip' || v === 'keep-icc' ? v : undefined);
 
 const PREFS_KEY = 'webpify.uploadModal';
 
@@ -119,7 +142,17 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const readPrefs = (): Prefs => guard(() => JSON.parse(storage()?.getItem(PREFS_KEY) ?? '{}') as Prefs) ?? {};
   const writePrefs = (s: Session) =>
     guard(() => {
-      const value: Prefs = s.remember ? { remember: true, convert: s.defaultConvert ?? undefined, quality: s.quality } : { remember: false };
+      const value: Prefs = s.remember
+        ? {
+            remember: true,
+            convert: s.defaultConvert ?? undefined,
+            quality: s.quality,
+            lossless: s.lossless,
+            metadata: s.metadata,
+            maxWidth: s.maxWidth,
+            maxHeight: s.maxHeight,
+          }
+        : { remember: false };
       storage()?.setItem(PREFS_KEY, JSON.stringify(value));
     });
 
@@ -155,6 +188,14 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       s.excluded = excluded;
     }
     if (!s.touchedQuality) s.quality = prefs.quality ?? settings?.quality;
+    if (!s.touchedLossless) s.lossless = typeof prefs.lossless === 'boolean' ? prefs.lossless : !!settings?.lossless;
+    if (!s.touchedMetadata) s.metadata = validMetadata(prefs.metadata) ?? validMetadata(settings?.metadata) ?? 'strip';
+    if (!s.touchedMaxWidth) {
+      s.maxWidth = validDim(prefs.maxWidth) !== undefined ? validDim(prefs.maxWidth)! : (validDim(settings?.maxWidth) ?? null);
+    }
+    if (!s.touchedMaxHeight) {
+      s.maxHeight = validDim(prefs.maxHeight) !== undefined ? validDim(prefs.maxHeight)! : (validDim(settings?.maxHeight) ?? null);
+    }
     guard(() => sync(s));
   };
 
@@ -170,6 +211,10 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         total: files.length,
         savingBytes: on.reduce((sum, f) => sum + estimateSaving(f), 0),
         quality: s.quality ?? 80,
+        lossless: s.lossless,
+        metadata: s.metadata,
+        maxWidth: s.maxWidth,
+        maxHeight: s.maxHeight,
         remember: s.remember,
         excluded: s.excluded,
       };
@@ -207,6 +252,28 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
           s.touchedQuality = true;
           writePrefs(s);
           sync(s);
+        },
+        setLossless: (value) => {
+          s.lossless = value;
+          s.touchedLossless = true;
+          writePrefs(s);
+          sync(s);
+        },
+        setMetadata: (value) => {
+          s.metadata = value;
+          s.touchedMetadata = true;
+          writePrefs(s);
+          sync(s);
+        },
+        setMaxWidth: (value) => {
+          s.maxWidth = value;
+          s.touchedMaxWidth = true;
+          writePrefs(s);
+        },
+        setMaxHeight: (value) => {
+          s.maxHeight = value;
+          s.touchedMaxHeight = true;
+          writePrefs(s);
         },
         setRemember: (value) => {
           s.remember = value;
@@ -249,10 +316,18 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         overrides: new Map(),
         defaultConvert: null,
         quality: undefined,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: null,
+        maxHeight: null,
         remember: readPrefs().remember !== false,
         excluded: false,
         touchedConvert: false,
         touchedQuality: false,
+        touchedLossless: false,
+        touchedMetadata: false,
+        touchedMaxWidth: false,
+        touchedMaxHeight: false,
       };
       session = s;
       sync(s);
@@ -308,7 +383,20 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const choiceFor = (s: Session, file: File) => {
     const convert = effective(s, file);
     if (convert === null) return null;
-    const choice: { convert: boolean; quality?: number } = { convert };
+    const choice: {
+      convert: boolean;
+      quality?: number;
+      lossless: boolean;
+      metadata: MetadataMode;
+      maxWidth: number | null;
+      maxHeight: number | null;
+    } = {
+      convert,
+      lossless: s.lossless,
+      metadata: s.metadata,
+      maxWidth: s.maxWidth,
+      maxHeight: s.maxHeight,
+    };
     if (s.quality !== undefined) choice.quality = s.quality;
     return choice;
   };

@@ -2,7 +2,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachUploadModal, type UploadModalHandle } from '../../admin/src/upload-modal/attach';
 
-const DEFAULTS = { convertOnUpload: true, quality: 80, excludedFolders: [] as string[] };
+const DEFAULTS = {
+  convertOnUpload: true,
+  quality: 80,
+  lossless: false,
+  metadata: 'strip' as const,
+  maxWidth: null as number | null,
+  maxHeight: null as number | null,
+  excludedFolders: [] as string[],
+};
+const DEFAULT_OPTIONS = {
+  quality: 80,
+  lossless: false,
+  metadata: 'strip' as const,
+  maxWidth: null,
+  maxHeight: null,
+};
 
 /** Records every XHR body that reaches the "network" (the wrapper sits in front of this). */
 let sent: Array<{ url: string; body: any }> = [];
@@ -81,7 +96,7 @@ describe('upload modal (v5 legacy)', () => {
     await attach();
     await openLegacyModal(files);
     const fd = upload([files[0]!]);
-    expect(infos(fd)).toEqual([{ name: 'a.png', folder: null, webpify: { convert: true, quality: 80 } }]);
+    expect(infos(fd)).toEqual([{ name: 'a.png', folder: null, webpify: { convert: true, ...DEFAULT_OPTIONS } }]);
   });
 
   it('turning the strip toggle off keeps every file in its own format', async () => {
@@ -90,7 +105,10 @@ describe('upload modal (v5 legacy)', () => {
     await openLegacyModal(files);
     stripToggle().click();
     const fd = upload(files);
-    expect(infos(fd).map((i) => i.webpify)).toEqual([{ convert: false }, { convert: false }]);
+    expect(infos(fd).map((i) => i.webpify)).toEqual([
+      { convert: false, ...DEFAULT_OPTIONS },
+      { convert: false, ...DEFAULT_OPTIONS },
+    ]);
   });
 
   it('a card badge flips one file to ORIGINAL and leaves the others on WebP', async () => {
@@ -102,7 +120,10 @@ describe('upload modal (v5 legacy)', () => {
     expect(badges().map((b) => b.textContent)).toEqual(['WEBP', 'ORIGINAL']);
     expect(strip().textContent).toContain('1/2');
     const fd = upload(files);
-    expect(infos(fd).map((i) => i.webpify)).toEqual([{ convert: true, quality: 80 }, { convert: false }]);
+    expect(infos(fd).map((i) => i.webpify)).toEqual([
+      { convert: true, ...DEFAULT_OPTIONS },
+      { convert: false, ...DEFAULT_OPTIONS },
+    ]);
   });
 
   it('reflects the quality picked in the gear popover', async () => {
@@ -113,7 +134,53 @@ describe('upload modal (v5 legacy)', () => {
     const q = document.querySelector<HTMLInputElement>('[data-webpify="quality"]')!;
     q.value = '55';
     q.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(infos(upload(files))[0].webpify).toEqual({ convert: true, quality: 55 });
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: true, ...DEFAULT_OPTIONS, quality: 55 });
+  });
+
+  it('pre-fills the gear menu from upload-defaults with hints and sends updated Conversion options for every file', async () => {
+    const files = [png('a.png'), jpg('b.jpg')];
+    await attach({
+      ...DEFAULTS,
+      quality: 75,
+      lossless: true,
+      metadata: 'keep-icc',
+      maxWidth: 1920,
+      maxHeight: 1080,
+    });
+    await openLegacyModal(files);
+
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!.click();
+    expect(pop.hidden).toBe(false);
+
+    const lossless = pop.querySelector<HTMLInputElement>('[data-webpify="lossless"]')!;
+    const metadata = pop.querySelector<HTMLSelectElement>('[data-webpify="metadata"]')!;
+    const maxWidth = pop.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!;
+    const maxHeight = pop.querySelector<HTMLInputElement>('[data-webpify="max-height"]')!;
+
+    expect(lossless.checked).toBe(true);
+    expect(metadata.value).toBe('keep-icc');
+    expect(maxWidth.value).toBe('1920');
+    expect(maxHeight.value).toBe('1080');
+    expect(pop.textContent).toMatch(/PNG/i);
+    expect(pop.textContent).toMatch(/permanent/i);
+
+    // Edit options in the menu and verify both files carry the updated options.
+    lossless.click();
+    metadata.value = 'strip';
+    metadata.dispatchEvent(new Event('change', { bubbles: true }));
+    maxWidth.value = '1280';
+    maxWidth.dispatchEvent(new Event('input', { bubbles: true }));
+    maxHeight.value = '';
+    maxHeight.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // Per-file badge still controls only convert.
+    badges()[1]!.click();
+
+    expect(infos(upload(files)).map((i) => i.webpify)).toEqual([
+      { convert: true, quality: 75, lossless: false, metadata: 'strip', maxWidth: 1280, maxHeight: null },
+      { convert: false, quality: 75, lossless: false, metadata: 'strip', maxWidth: 1280, maxHeight: null },
+    ]);
   });
 
   it('"remember my choice" applies to the next modal opening', async () => {
@@ -127,7 +194,42 @@ describe('upload modal (v5 legacy)', () => {
     await tick();
     await openLegacyModal(files);
     expect(stripToggle().getAttribute('aria-checked')).toBe('false');
-    expect(infos(upload(files))[0].webpify).toEqual({ convert: false });
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: false, ...DEFAULT_OPTIONS });
+  });
+
+  it('"remember my choice" persists and restores lossless, metadata, maxWidth and maxHeight', async () => {
+    const files = [png('a.png')];
+    await attach();
+    await openLegacyModal(files);
+    document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!.click();
+    document.querySelector<HTMLInputElement>('[data-webpify="remember"]')!.click();
+    document.querySelector<HTMLInputElement>('[data-webpify="lossless"]')!.click();
+    const metadata = document.querySelector<HTMLSelectElement>('[data-webpify="metadata"]')!;
+    metadata.value = 'keep-icc';
+    metadata.dispatchEvent(new Event('change', { bubbles: true }));
+    const maxWidth = document.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!;
+    maxWidth.value = '1600';
+    maxWidth.dispatchEvent(new Event('input', { bubbles: true }));
+    const maxHeight = document.querySelector<HTMLInputElement>('[data-webpify="max-height"]')!;
+    maxHeight.value = '900';
+    maxHeight.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.body.innerHTML = ''; // modal closes
+    await tick();
+    await openLegacyModal(files);
+
+    expect(document.querySelector<HTMLInputElement>('[data-webpify="lossless"]')!.checked).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('[data-webpify="metadata"]')!.value).toBe('keep-icc');
+    expect(document.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!.value).toBe('1600');
+    expect(document.querySelector<HTMLInputElement>('[data-webpify="max-height"]')!.value).toBe('900');
+    expect(infos(upload(files))[0].webpify).toEqual({
+      convert: true,
+      quality: 80,
+      lossless: true,
+      metadata: 'keep-icc',
+      maxWidth: 1600,
+      maxHeight: 900,
+    });
   });
 
   it('starts off in an excluded folder and can be switched on', async () => {
@@ -137,7 +239,7 @@ describe('upload modal (v5 legacy)', () => {
     await openLegacyModal(files);
     expect(stripToggle().getAttribute('aria-checked')).toBe('false');
     stripToggle().click();
-    expect(infos(upload(files))[0].webpify).toEqual({ convert: true, quality: 80 });
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: true, ...DEFAULT_OPTIONS });
   });
 
   it('resolves excluded folder by name and ancestor path via loadFolder', async () => {
@@ -157,7 +259,7 @@ describe('upload modal (v5 legacy)', () => {
     await openLegacyModal(files);
     await tick();
     expect(stripToggle().getAttribute('aria-checked')).toBe('false');
-    expect(infos(upload(files))[0].webpify).toEqual({ convert: false });
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: false, ...DEFAULT_OPTIONS });
   });
 
   it('resolves excluded subfolder by ancestor id in path via loadFolder', async () => {
@@ -172,7 +274,7 @@ describe('upload modal (v5 legacy)', () => {
     await openLegacyModal(files);
     await tick();
     expect(stripToggle().getAttribute('aria-checked')).toBe('false');
-    expect(infos(upload(files))[0].webpify).toEqual({ convert: false });
+    expect(infos(upload(files))[0].webpify).toEqual({ convert: false, ...DEFAULT_OPTIONS });
   });
 
   it('shows the strip and badges in Turkish', async () => {
@@ -216,7 +318,7 @@ describe('upload modal (v5 legacy)', () => {
     xhr.send(fd);
     xhr.send(fd);
     expect(fd.getAll('fileInfo')).toHaveLength(1);
-    expect(infos(fd)[0].webpify).toEqual({ convert: true, quality: 80 });
+    expect(infos(fd)[0].webpify).toEqual({ convert: true, ...DEFAULT_OPTIONS });
   });
 
   it('never blocks the upload when its own logic fails', async () => {

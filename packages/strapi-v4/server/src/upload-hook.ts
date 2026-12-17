@@ -1,12 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { configureSharp, convertImage } from '@strapi-plugin-webpify/core';
+import { configureSharp, convertImage, type MetadataMode } from '@strapi-plugin-webpify/core';
 import { resolveSettings, type WebpifySettings } from './settings';
 
 /** Per-file choice carried from the upload request to `optimize` (ADR 0004). */
 interface Choice {
   convert?: boolean;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
   /** Set for Replace media: the file keeps its own format. */
   replace?: boolean;
 }
@@ -27,6 +31,14 @@ const CONVERTIBLE_MIME = /^image\/(png|jpe?g)$/i;
 const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
+const validLossless = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+const validMetadata = (v: unknown): MetadataMode | undefined =>
+  v === 'strip' || v === 'keep-icc' ? v : undefined;
+const resolveMaxDim = (raw: unknown, fallback: number | null): number | undefined => {
+  if (raw === null) return undefined;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) return raw;
+  return fallback ?? undefined;
+};
 
 /**
  * Temp filepaths of WebP copies already encoded by bulk conversion. Without bypassing Strapi's
@@ -138,12 +150,12 @@ export function installUploadHook(strapi: any): void {
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(choice?.quality) ?? settings.quality,
-      lossless: settings.lossless,
+      lossless: validLossless(choice?.lossless) ?? settings.lossless,
       effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
-      metadata: settings.metadata,
-      maxWidth: settings.maxWidth ?? undefined,
-      maxHeight: settings.maxHeight ?? undefined,
+      metadata: validMetadata(choice?.metadata) ?? settings.metadata,
+      maxWidth: resolveMaxDim(choice?.maxWidth, settings.maxWidth),
+      maxHeight: resolveMaxDim(choice?.maxHeight, settings.maxHeight),
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
     });

@@ -115,6 +115,10 @@ export const uploadDefaultsResponse = (overrides: Record<string, unknown> = {}) 
   data: {
     convertOnUpload: true,
     quality: 80,
+    lossless: false,
+    metadata: 'strip',
+    maxWidth: null,
+    maxHeight: null,
     excludedFolders: [],
     ...overrides,
   },

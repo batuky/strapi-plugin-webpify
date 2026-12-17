@@ -151,10 +151,22 @@ describe('settings API', () => {
     expect(res.body.data).toEqual({
       convertOnUpload: false,
       quality: 60,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
       excludedFolders: [],
     });
-    expect(Object.keys(res.body.data).sort()).toEqual(['convertOnUpload', 'excludedFolders', 'quality']);
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|concurrency/);
+    expect(Object.keys(res.body.data).sort()).toEqual([
+      'convertOnUpload',
+      'excludedFolders',
+      'lossless',
+      'maxHeight',
+      'maxWidth',
+      'metadata',
+      'quality',
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|concurrency|effort/);
 
     const denied = await t.createLimitedAdmin([], 'noupload@example.com');
     expect((await t.agent.get('/webpify/upload-defaults').set(auth(denied))).status).toBe(403);
