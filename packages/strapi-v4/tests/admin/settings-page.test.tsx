@@ -89,6 +89,7 @@ const makeView = (overrides: Record<string, unknown> = {}) => ({
   settings: {
     convertOnUpload: true,
     quality: 80,
+    lossless: false,
     excludedFolders: [],
     keepIfLarger: false,
     metadata: 'strip',
@@ -99,6 +100,7 @@ const makeView = (overrides: Record<string, unknown> = {}) => ({
   defaults: {
     convertOnUpload: true,
     quality: 80,
+    lossless: false,
     excludedFolders: [],
     keepIfLarger: false,
     metadata: 'strip',
@@ -226,6 +228,35 @@ describe('SettingsPage (v4)', () => {
     expect(mockPut).toHaveBeenCalledWith(
       '/webpify/settings',
       expect.objectContaining({ metadata: 'keep-icc' }),
+    );
+  });
+
+  it('toggles lossless for PNG, hints that quality is ignored for PNG, and hides effort', async () => {
+    mockGet.mockResolvedValueOnce({ data: { data: makeView() } });
+    mockPut.mockResolvedValueOnce({ data: { data: makeView({ lossless: true }) } });
+
+    await renderPage();
+
+    const toggle = container.querySelector('input[name="lossless"]') as HTMLInputElement;
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(false);
+    expect(container.textContent).toMatch(/png.*only/i);
+    expect(container.textContent).toMatch(/quality.*ignored/i);
+    expect(container.textContent).not.toMatch(/effort/i);
+
+    await act(async () => {
+      toggle.click();
+    });
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Save')!;
+    await act(async () => {
+      saveBtn.click();
+    });
+    await flush();
+
+    expect(mockPut).toHaveBeenCalledWith(
+      '/webpify/settings',
+      expect.objectContaining({ lossless: true }),
     );
   });
 });

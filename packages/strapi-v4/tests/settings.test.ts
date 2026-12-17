@@ -26,13 +26,14 @@ describe('settings API', () => {
     expect(res.body.data.settings).toEqual({
       convertOnUpload: false,
       quality: 60,
+      lossless: false,
       excludedFolders: [],
       keepIfLarger: false,
       metadata: 'strip',
       maxWidth: null,
       maxHeight: null,
     });
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync/);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|effort/);
   });
 
   it('saved values override config for later uploads, and reset restores config', async () => {
@@ -56,6 +57,8 @@ describe('settings API', () => {
       { quality: 101 },
       { quality: 'high' },
       { convertOnUpload: 'yes' },
+      { lossless: 'yes' },
+      { lossless: 1 },
       { excludedFolders: 'x' },
       { excludedFolders: [{}] },
       { keepIfLarger: 1 },
@@ -72,6 +75,9 @@ describe('settings API', () => {
       { metadata: '' },
       { metadata: null },
       { metadata: true },
+      { effort: -1 },
+      { effort: 7 },
+      { effort: 1.5 },
     ];
     for (const body of bad) expect((await put(body)).status).toBe(400);
     expect((await get()).body.data.settings.quality).toBe(60);
@@ -105,11 +111,24 @@ describe('settings API', () => {
     expect(restored.body.data.overridden).toBe(false);
   });
 
+  it('stores and resets lossless', async () => {
+    const saved = await put({ lossless: true });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.lossless).toBe(true);
+    expect(saved.body.data.overridden).toBe(true);
+
+    const restored = await reset();
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.settings.lossless).toBe(false);
+    expect(restored.body.data.overridden).toBe(false);
+  });
+
   it('ignores ops limits sent by the client', async () => {
-    const res = await put({ quality: 70, maxSyncMB: 999 });
+    const res = await put({ quality: 70, maxSyncMB: 999, effort: 6 });
     expect(res.status).toBe(200);
     const stored = await t.strapi.store({ type: 'plugin', name: 'webpify' }).get({ key: 'settings' });
     expect(stored).not.toHaveProperty('maxSyncMB');
+    expect(stored).not.toHaveProperty('effort');
     await reset();
   });
 
@@ -164,6 +183,10 @@ describe('settings API', () => {
 describe('config validation', () => {
   it('refuses to boot with invalid config values', async () => {
     await expect(bootApp({ webpifyConfig: { quality: 500 } })).rejects.toThrow(/quality/);
+    await expect(bootApp({ webpifyConfig: { lossless: 'yes' } })).rejects.toThrow(/lossless/);
+    await expect(bootApp({ webpifyConfig: { effort: -1 } })).rejects.toThrow(/effort/);
+    await expect(bootApp({ webpifyConfig: { effort: 7 } })).rejects.toThrow(/effort/);
+    await expect(bootApp({ webpifyConfig: { effort: 2.5 } })).rejects.toThrow(/effort/);
     await expect(bootApp({ webpifyConfig: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/);
     await expect(bootApp({ webpifyConfig: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/);
     await expect(bootApp({ webpifyConfig: { metadata: 'all' } })).rejects.toThrow(/metadata/);

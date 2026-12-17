@@ -3,6 +3,8 @@ import type { MetadataMode } from '@strapi-plugin-webpify/core';
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
+  /** Encode PNG Originals losslessly (ignores quality). JPEG Originals stay lossy. */
+  lossless: boolean;
   /** Folder ids or names. A folder is excluded together with its subfolders. */
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
@@ -11,6 +13,8 @@ export interface WebpifySettings {
   /** Optional maximum output dimensions in pixels (null = unset). */
   maxWidth: number | null;
   maxHeight: number | null;
+  /** WebP encoder compression effort (0-6, default 4). Config only. */
+  effort: number;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Number of files processed concurrently in a bulk job (default 1). */
@@ -34,11 +38,13 @@ export interface WebpifySettings {
 export const DEFAULT_SETTINGS: WebpifySettings = {
   convertOnUpload: true,
   quality: 80,
+  lossless: false,
   excludedFolders: [],
   keepIfLarger: false,
   metadata: 'strip',
   maxWidth: null,
   maxHeight: null,
+  effort: 4,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -55,6 +61,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 const STORE_OVERRIDABLE = [
   'convertOnUpload',
   'quality',
+  'lossless',
   'excludedFolders',
   'keepIfLarger',
   'metadata',
@@ -86,12 +93,16 @@ const isId = (v: unknown) => (typeof v === 'number' && Number.isFinite(v)) || (t
  */
 export function validateSettings(input: Record<string, unknown>): string[] {
   const errors: string[] = [];
-  for (const k of ['convertOnUpload', 'keepIfLarger']) {
+  for (const k of ['convertOnUpload', 'keepIfLarger', 'lossless']) {
     if (input[k] !== undefined && typeof input[k] !== 'boolean') errors.push(`${k} must be a boolean`);
   }
   const q = input.quality;
   if (q !== undefined && !(typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100)) {
     errors.push('quality must be an integer between 1 and 100');
+  }
+  const effort = input.effort;
+  if (effort !== undefined && !(typeof effort === 'number' && Number.isInteger(effort) && effort >= 0 && effort <= 6)) {
+    errors.push('effort must be an integer between 0 and 6');
   }
   const ef = input.excludedFolders;
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
@@ -142,6 +153,7 @@ export type AdminSettings = Pick<WebpifySettings, (typeof STORE_OVERRIDABLE)[num
 const pickAdmin = (s: WebpifySettings): AdminSettings => ({
   convertOnUpload: s.convertOnUpload,
   quality: s.quality,
+  lossless: s.lossless,
   excludedFolders: s.excludedFolders,
   keepIfLarger: s.keepIfLarger,
   metadata: s.metadata,

@@ -9,8 +9,12 @@ export type MetadataMode = 'strip' | 'keep-icc';
 export interface ConvertOptions {
   /** Declared MIME type of the input. Only JPEG and PNG are converted. */
   mime: string;
-  /** WebP quality (1-100). Default 80. */
+  /** WebP quality (1-100). Default 80. Ignored for PNG when lossless is true. */
   quality?: number;
+  /** Encode PNG inputs losslessly (ignores quality). JPEG inputs ignore this. Default false. */
+  lossless?: boolean;
+  /** WebP encoder compression effort (0-6). Sharp's default is 4. */
+  effort?: number;
   /** Keep the WebP even when it is bigger than the input. Default false. */
   keepIfLarger?: boolean;
   /** Metadata handling: 'strip' (default) drops all metadata; 'keep-icc' keeps only the ICC profile. */
@@ -97,6 +101,13 @@ export async function convertImage(
     });
   }
 
+  const useLossless = options.lossless === true && options.mime.toLowerCase() === 'image/png';
+  const webpOptions: sharp.WebpOptions = useLossless
+    ? { lossless: true }
+    : { quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 };
+  if (options.effort !== undefined) webpOptions.effort = options.effort;
+
+
   let iccTmpDir: string | undefined;
   let stripFallbackMetadata = false;
   if (options.metadata === 'keep-icc') {
@@ -121,9 +132,7 @@ export async function convertImage(
   let data: Buffer;
   let info: sharp.OutputInfo;
   try {
-    ({ data, info } = await pipeline
-      .webp({ quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 })
-      .toBuffer({ resolveWithObject: true }));
+    ({ data, info } = await pipeline.webp(webpOptions).toBuffer({ resolveWithObject: true }));
   } finally {
     if (iccTmpDir) await fs.promises.rm(iccTmpDir, { recursive: true, force: true });
   }

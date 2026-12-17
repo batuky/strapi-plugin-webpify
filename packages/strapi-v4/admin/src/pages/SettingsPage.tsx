@@ -22,6 +22,7 @@ type MetadataMode = 'strip' | 'keep-icc';
 interface Settings {
   convertOnUpload: boolean;
   quality: number;
+  lossless: boolean;
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
   metadata: MetadataMode;
@@ -120,6 +121,15 @@ const Page = () => {
               hint={t('settings.quality.hint')}
               value={form.quality}
               onValueChange={(value: number | undefined) => setForm({ ...form, quality: value ?? form.quality })}
+            />
+            <ToggleInput
+              name="lossless"
+              label={t('settings.lossless.label')}
+              hint={t('settings.lossless.hint')}
+              onLabel={t('settings.on')}
+              offLabel={t('settings.off')}
+              checked={form.lossless}
+              onChange={(e: any) => setForm({ ...form, lossless: e.target.checked })}
             />
             <TextInput
               name="excludedFolders"

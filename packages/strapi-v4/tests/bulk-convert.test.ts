@@ -475,5 +475,38 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
         await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
       }
     });
+
+    it('honours lossless for PNG Originals in bulk conversion and keeps JPEG lossy', async () => {
+      // Strapi's default upload sizeOptimization re-encodes image/webp as lossy quality 80 unless bypassed.
+      const uploadSettings = await t.strapi.plugin('upload').service('upload').getSettings();
+      expect(uploadSettings.sizeOptimization).toBe(true);
+
+      const origPng = await png('lossless-bulk.png', undefined, await makeNoisePng(128, 128));
+      const origJpg = (
+        await t.upload(await makeJpeg(128, 128), {
+          filename: 'lossy-bulk.jpg',
+          contentType: 'image/jpeg',
+        })
+      ).body[0];
+      const saved = await t.agent
+        .put('/webpify/settings')
+        .set(auth(t.adminToken))
+        .send({ lossless: true, keepIfLarger: true });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({ fileIds: [origPng.id, origJpg.id] });
+        expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+
+        const pngCopy = await copyOf('lossless-bulk.png');
+        expect(pngCopy).toBeTruthy();
+        expect(t.readStored(pngCopy.url).includes(Buffer.from('VP8L'))).toBe(true);
+
+        const jpgCopy = await copyOf('lossy-bulk.jpg');
+        expect(jpgCopy).toBeTruthy();
+        expect(t.readStored(jpgCopy.url).includes(Buffer.from('VP8L'))).toBe(false);
+      } finally {
+        await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
+      }
+    });
   });
 });

@@ -19,7 +19,11 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
-/** Temp filepaths of WebP copies already encoded by bulk conversion (skip Strapi's re-encode). */
+/**
+ * Temp filepaths of WebP copies already encoded by bulk conversion. Without bypassing Strapi's
+ * `image-manipulation.optimize`, its default `sizeOptimization` re-encodes the upload with
+ * `sharp().webp({ quality: 80 })`, turning lossless VP8L copies lossy.
+ */
 const passthroughPaths = new Set<string>();
 export function markPassthroughUpload(filepath: string): () => void {
   passthroughPaths.add(filepath);
@@ -133,6 +137,8 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
+      lossless: settings.lossless,
+      effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
       metadata: settings.metadata,
       maxWidth: settings.maxWidth ?? undefined,

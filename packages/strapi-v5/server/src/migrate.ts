@@ -101,6 +101,8 @@ export async function migrateFile(
   const result = await convertImage(await readOriginal(strapi, original), {
     mime: original.mime,
     quality: settings.quality,
+    lossless: settings.lossless,
+    effort: settings.effort,
     keepIfLarger: settings.keepIfLarger,
     metadata: settings.metadata,
     maxSyncMB: settings.maxSyncMB,

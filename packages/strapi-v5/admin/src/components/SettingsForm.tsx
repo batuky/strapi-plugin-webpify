@@ -19,6 +19,7 @@ export type MetadataMode = 'strip' | 'keep-icc';
 export interface EditableSettings {
   convertOnUpload: boolean;
   quality: number;
+  lossless: boolean;
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
   metadata: MetadataMode;
@@ -51,6 +52,7 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
   const t = (id: string) => formatMessage({ id: getTranslation(id) });
   const [convertOnUpload, setConvert] = useState(view.settings.convertOnUpload);
   const [quality, setQuality] = useState<number | undefined>(view.settings.quality);
+  const [lossless, setLossless] = useState(view.settings.lossless);
   const [folders, setFolders] = useState(view.settings.excludedFolders.join(', '));
   const [keepIfLarger, setKeep] = useState(view.settings.keepIfLarger);
   const [metadata, setMetadata] = useState<MetadataMode>(view.settings.metadata);
@@ -75,6 +77,7 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
           onSave({
             convertOnUpload,
             quality: quality ?? view.defaults.quality,
+            lossless,
             excludedFolders: parseFolders(folders),
             keepIfLarger,
             metadata,
@@ -94,6 +97,12 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
         <Field.Root name="quality" hint={t('settings.quality.hint')}>
           <Field.Label>{t('settings.quality')}</Field.Label>
           <NumberInput value={quality} onValueChange={setQuality} />
+          <Field.Hint />
+        </Field.Root>
+
+        <Field.Root name="lossless" hint={t('settings.lossless.hint')}>
+          <Field.Label>{t('settings.lossless')}</Field.Label>
+          <Toggle checked={lossless} onChange={(e: any) => setLossless(e.target.checked)} />
           <Field.Hint />
         </Field.Root>
 
