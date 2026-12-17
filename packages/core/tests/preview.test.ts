@@ -157,7 +157,6 @@ describe('parsePreviewOptions', () => {
     expect(
       parsePreviewOptions({
         quality: 65,
-        keepIfLarger: true,
         fileId: 42,
         lossless: true,
         metadata: 'keep-icc',
@@ -168,7 +167,6 @@ describe('parsePreviewOptions', () => {
       ok: true,
       options: {
         quality: 65,
-        keepIfLarger: true,
         fileId: 42,
         lossless: true,
         metadata: 'keep-icc',
@@ -179,7 +177,6 @@ describe('parsePreviewOptions', () => {
     expect(
       parsePreviewOptions({
         quality: '65',
-        keepIfLarger: 'false',
         fileId: '42',
         lossless: 'true',
         metadata: 'strip',
@@ -190,7 +187,6 @@ describe('parsePreviewOptions', () => {
       ok: true,
       options: {
         quality: 65,
-        keepIfLarger: false,
         fileId: 42,
         lossless: true,
         metadata: 'strip',
@@ -208,13 +204,23 @@ describe('parsePreviewOptions', () => {
     });
   });
 
+  it('ignores client-supplied keepIfLarger (comes from settings only)', () => {
+    expect(parsePreviewOptions({ quality: 70, keepIfLarger: true })).toEqual({
+      ok: true,
+      options: { quality: 70 },
+    });
+    expect(parsePreviewOptions({ keepIfLarger: 'true' })).toEqual({
+      ok: true,
+      options: {},
+    });
+  });
+
   it('rejects out-of-range or malformed option values', () => {
     for (const bad of [
       { quality: 0 },
       { quality: 101 },
       { quality: 'high' },
       { quality: 50.5 },
-      { keepIfLarger: 'yes' },
       { fileId: 0 },
       { fileId: -3 },
       { fileId: 'abc' },

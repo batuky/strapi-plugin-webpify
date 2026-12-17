@@ -2,17 +2,25 @@ export const PLUGIN_NAME = 'webpify';
 
 export { buildUrlMap, rewriteUrls } from './rewrite';
 export type { RewriteResult, UrlMap, UrlSource } from './rewrite';
-export { configureSharp, convertImage } from './convert';
+export {
+  configureSharp,
+  convertImage,
+  exceedsMaxSyncMB,
+  isLosslessForMime,
+  readOriginalWithinLimit,
+} from './convert';
 export type {
   ConvertOptions,
   ConvertResult,
   ConvertedResult,
   MetadataMode,
+  OriginalSource,
+  ReadOriginalResult,
   SkipReason,
   SkippedResult,
 } from './convert';
 
-export { parsePreviewOptions, renderPreview } from './preview';
+export { buildSkippedPreview, parsePreviewOptions, renderPreview } from './preview';
 export type {
   ParsedPreviewOptions,
   ParsePreviewOptionsResult,

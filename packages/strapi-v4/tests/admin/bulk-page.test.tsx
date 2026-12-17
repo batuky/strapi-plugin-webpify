@@ -240,14 +240,13 @@ describe('BulkPage start dialog (v4 admin jsdom)', () => {
       options: {
         quality: 62,
         lossless: false,
-        metadata: 'keep-icc',
         maxWidth: 800,
         maxHeight: null,
       },
     });
   });
 
-  it('sends Conversion options when starting Convert all', async () => {
+  it('sends no options on a plain Convert all start when nothing is changed', async () => {
     await renderPage();
 
     await act(async () => {
@@ -264,13 +263,70 @@ describe('BulkPage start dialog (v4 admin jsdom)', () => {
     expect(mockPost).toHaveBeenCalledWith('/webpify/jobs', {
       all: true,
       filters: { type: undefined, folder: undefined, minSize: undefined, maxSize: undefined },
-      options: {
-        quality: 74,
-        lossless: true,
-        metadata: 'keep-icc',
-        maxWidth: 1400,
-        maxHeight: 900,
-      },
+    });
+  });
+
+  it('sends no options when /upload-defaults fails (e.g. 403) unless the operator explicitly edits a field', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/webpify/candidates') {
+        return { data: { data: sampleCandidates, pagination: { total: 2 } } };
+      }
+      if (url === '/webpify/jobs') {
+        return { data: { data: [] } };
+      }
+      if (url === '/webpify/upload-defaults') {
+        throw Object.assign(new Error('Forbidden'), { response: { status: 403 } });
+      }
+      return { data: { data: {} } };
+    });
+
+    await renderPage();
+
+    // Plain start after 403: sends NO options (never hardcoded fallback values).
+    await act(async () => {
+      buttonByText(/convert all/i)!.click();
+    });
+    await flush();
+
+    await act(async () => {
+      buttonByText(/start conversion/i)!.click();
+    });
+    await flush();
+
+    expect(mockPost).toHaveBeenLastCalledWith('/webpify/jobs', {
+      all: true,
+      filters: { type: undefined, folder: undefined, minSize: undefined, maxSize: undefined },
+    });
+
+    // Clear active job state by re-rendering fresh and explicitly editing one option after 403.
+    act(() => root.unmount());
+    root = createRoot(container);
+    mockPost.mockClear();
+    await renderPage();
+
+    await act(async () => {
+      buttonByText(/convert all/i)!.click();
+    });
+    await flush();
+
+    const dialog = container.querySelector('[role="dialog"]')!;
+    const qualityInput = dialog.querySelector('input[name="bulkQuality"]') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(qualityInput, '65');
+      qualityInput.dispatchEvent(new Event('input', { bubbles: true }));
+      qualityInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await act(async () => {
+      buttonByText(/start conversion/i)!.click();
+    });
+    await flush();
+
+    expect(mockPost).toHaveBeenCalledWith('/webpify/jobs', {
+      all: true,
+      filters: { type: undefined, folder: undefined, minSize: undefined, maxSize: undefined },
+      options: { quality: 65 },
     });
   });
 

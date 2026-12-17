@@ -5,7 +5,9 @@ import {
   convertImage,
   extractJobConversionOptions,
   mergeConversionOptions,
+  readOriginalWithinLimit,
   type ItemOutcome,
+  type ReadOriginalResult,
 } from '@strapi-plugin-webpify/core';
 import { FILE_UID, isCandidate, PAIR_UID } from './candidates';
 import { resolveSettings } from './settings';
@@ -27,13 +29,32 @@ export interface MigratedPayload {
 
 const withExt = (name: string, ext: string) => String(name).replace(/\.[^.]+$/, '') + ext;
 
-export async function readOriginal(strapi: any, file: any): Promise<Buffer> {
-  if (/^https?:\/\//.test(file.url)) {
-    const res = await fetch(file.url);
-    if (!res.ok) throw new Error(`could not download ${file.url} (${res.status})`);
-    return Buffer.from(await res.arrayBuffer());
+const parseSizeKB = (size: unknown): number | undefined => {
+  if (typeof size === 'number' && Number.isFinite(size)) return size;
+  if (typeof size === 'string' && size.trim() !== '') {
+    const n = Number(size);
+    if (Number.isFinite(n)) return n;
   }
-  return fs.promises.readFile(path.join(strapi.dirs.static.public, file.url));
+  return undefined;
+};
+
+export async function readOriginalChecked(
+  strapi: any,
+  file: any,
+  maxSyncMB?: number,
+): Promise<ReadOriginalResult> {
+  return readOriginalWithinLimit({
+    url: file.url,
+    sizeKB: parseSizeKB(file.size),
+    publicDir: strapi.dirs.static.public,
+    maxSyncMB,
+  });
+}
+
+export async function readOriginal(strapi: any, file: any): Promise<Buffer> {
+  const res = await readOriginalChecked(strapi, file);
+  if (res.status !== 'ok') throw new Error('Unexpected threshold without maxSyncMB');
+  return res.buffer;
 }
 
 async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promise<any> {
@@ -105,7 +126,9 @@ export async function migrateFile(
 
   const settings = await resolveSettings(strapi);
   const effective = mergeConversionOptions(settings, extractJobConversionOptions(jobParams));
-  const result = await convertImage(await readOriginal(strapi, original), {
+  const loaded = await readOriginalChecked(strapi, original, settings.maxSyncMB);
+  if (loaded.status === 'threshold') return { status: 'skipped', reason: 'threshold' };
+  const result = await convertImage(loaded.buffer, {
     mime: original.mime,
     quality: effective.quality,
     lossless: effective.lossless,

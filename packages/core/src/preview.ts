@@ -1,4 +1,11 @@
-import { convertImage, DEFAULT_QUALITY, type ConvertOptions, type MetadataMode, type SkipReason } from './convert';
+import {
+  convertImage,
+  DEFAULT_QUALITY,
+  isLosslessForMime,
+  type ConvertOptions,
+  type MetadataMode,
+  type SkipReason,
+} from './convert';
 
 export type PreviewMode = 'lossy' | 'lossless';
 
@@ -38,7 +45,6 @@ export interface ParsedPreviewOptions {
   metadata?: MetadataMode;
   maxWidth?: number | null;
   maxHeight?: number | null;
-  keepIfLarger?: boolean;
 }
 
 export type ParsePreviewOptionsResult =
@@ -86,12 +92,6 @@ export function parsePreviewOptions(raw: unknown): ParsePreviewOptionsResult {
     else options.quality = q;
   }
 
-  if (rec.keepIfLarger !== undefined && rec.keepIfLarger !== null && rec.keepIfLarger !== '') {
-    const k = parseBoolField(rec.keepIfLarger);
-    if (k === null) errors.push('keepIfLarger must be a boolean');
-    else options.keepIfLarger = k;
-  }
-
   if (rec.lossless !== undefined && rec.lossless !== null && rec.lossless !== '') {
     const l = parseBoolField(rec.lossless);
     if (l === null) errors.push('lossless must be a boolean');
@@ -120,6 +120,29 @@ export function parsePreviewOptions(raw: unknown): ParsePreviewOptionsResult {
   return errors.length ? { ok: false, errors } : { ok: true, options };
 }
 
+/** Shapes a skipped Comparison preview result without requiring an input Buffer. */
+export function buildSkippedPreview(
+  originalBytes: number,
+  skipReason: SkipReason,
+  options: Pick<ConvertOptions, 'mime' | 'lossless' | 'quality'>,
+): PreviewSkippedResult {
+  const isLossless = isLosslessForMime(options.lossless, options.mime);
+  const mode: PreviewMode = isLossless ? 'lossless' : 'lossy';
+  const quality = isLossless ? null : (options.quality ?? DEFAULT_QUALITY);
+  return {
+    status: 'skipped',
+    image: null,
+    mime: null,
+    originalBytes,
+    outputBytes: null,
+    width: null,
+    height: null,
+    mode,
+    quality,
+    skipReason,
+  };
+}
+
 /**
  * Renders a Comparison preview using the real converter and shapes the shared
  * response contract consumed by both Strapi v4 and Strapi v5.
@@ -128,24 +151,13 @@ export async function renderPreview(
   input: Buffer,
   options: ConvertOptions,
 ): Promise<PreviewResult> {
-  const isLossless = options.lossless === true && options.mime.toLowerCase() === 'image/png';
+  const isLossless = isLosslessForMime(options.lossless, options.mime);
   const mode: PreviewMode = isLossless ? 'lossless' : 'lossy';
   const quality = isLossless ? null : (options.quality ?? DEFAULT_QUALITY);
   const result = await convertImage(input, options);
 
   if (result.status === 'skipped') {
-    return {
-      status: 'skipped',
-      image: null,
-      mime: null,
-      originalBytes: input.length,
-      outputBytes: null,
-      width: null,
-      height: null,
-      mode,
-      quality,
-      skipReason: result.reason,
-    };
+    return buildSkippedPreview(input.length, result.reason, options);
   }
 
   return {

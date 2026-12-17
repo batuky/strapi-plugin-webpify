@@ -564,5 +564,21 @@ describe('bulk conversion job', () => {
         await app.admin.delete('/webpify/settings');
       }
     });
+
+    it('skips as threshold before reading when media record size exceeds maxSyncMB', async () => {
+      const orig = await upload('huge-precheck.png', await makePng(40, 40), 'image/png');
+      // Default maxSyncMB is 25 MB; set record size to 30,000 KB (30 MB) and point URL at a missing path
+      // so the item would fail if readOriginal tried to read from disk.
+      await app.strapi.db.query('plugin::upload.file').update({
+        where: { id: orig.id },
+        data: { size: 30_000, url: '/uploads/does-not-exist-huge.png' },
+      });
+
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 0, skipped: 1, failed: 0 });
+      expect(job.items).toEqual([
+        expect.objectContaining({ fileId: orig.id, status: 'skipped', reason: 'threshold' }),
+      ]);
+    });
   });
 });

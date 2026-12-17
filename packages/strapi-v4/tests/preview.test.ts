@@ -233,6 +233,69 @@ describe('preview endpoint (v4)', () => {
     expect(badQuality.status).toBe(400);
   });
 
+  it('ignores client-supplied keepIfLarger and follows settings only', async () => {
+    const tiny = await makeTinyPng();
+    const res = await postPreview()
+      .attach('file', tiny, { filename: 'tiny.png', contentType: 'image/png' })
+      .field('keepIfLarger', 'true');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('skipped');
+    expect(res.body.data.skipReason).toBe('larger');
+  });
+
+  it('skips as threshold in id mode before reading when record size or HTTP Content-Length exceeds maxSyncMB', async () => {
+    // 1. Media record size exceeds maxSyncMB (0.05 MB = ~52 KB): point URL at a missing file so reading would throw.
+    const uploaded = await t.upload(await makePng(40, 40), {
+      filename: 'huge-record.png',
+      contentType: 'image/png',
+    });
+    const fileId = uploaded.body[0].id;
+    await t.strapi.db.query('plugin::upload.file').update({
+      where: { id: fileId },
+      data: { size: 100, url: '/uploads/does-not-exist-huge.png' },
+    });
+
+    const recordRes = await postPreview().send({ fileId });
+    expect(recordRes.status).toBe(200);
+    expect(recordRes.body.data).toMatchObject({
+      status: 'skipped',
+      image: null,
+      mime: null,
+      originalBytes: 100_000,
+      outputBytes: null,
+      skipReason: 'threshold',
+    });
+
+    // 2. HTTP Content-Length exceeds maxSyncMB: server never finishes sending body, proving body is not buffered.
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(100 * 1024) });
+      res.write(Buffer.alloc(16, 0x42));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      await t.strapi.db.query('plugin::upload.file').update({
+        where: { id: fileId },
+        data: { size: 1, url: `http://127.0.0.1:${port}/huge.png` },
+      });
+
+      const httpRes = await postPreview().send({ fileId });
+      expect(httpRes.status).toBe(200);
+      expect(httpRes.body.data).toMatchObject({
+        status: 'skipped',
+        image: null,
+        mime: null,
+        originalBytes: 100 * 1024,
+        outputBytes: null,
+        skipReason: 'threshold',
+      });
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('honours lossless, metadata, and maxWidth/maxHeight Conversion options', async () => {
     const input = await makePng(120, 60);
     const res = await postPreview()

@@ -52,6 +52,70 @@ export const DEFAULT_QUALITY = 80;
 const DEFAULT_LIMIT_INPUT_PIXELS = 268402689;
 const SUPPORTED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png']);
 
+/** Lossless encoding applies only to PNG Originals; other MIME types ignore it. */
+export function isLosslessForMime(lossless: boolean | undefined, mime: string): boolean {
+  return lossless === true && mime.toLowerCase() === 'image/png';
+}
+
+/** Returns true when a known byte size exceeds the configured `maxSyncMB` threshold. */
+export function exceedsMaxSyncMB(bytes: number | null | undefined, maxSyncMB?: number): boolean {
+  if (maxSyncMB === undefined || bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+    return false;
+  }
+  return bytes > maxSyncMB * 1024 * 1024;
+}
+
+export interface OriginalSource {
+  /** Remote HTTP(S) URL or path relative to `publicDir`. */
+  url: string;
+  /** Media record size in KB (from Strapi's upload file record), if known. */
+  sizeKB?: number | null;
+  /** Local public directory used when `url` is not HTTP(S). */
+  publicDir?: string;
+  /** Optional size limit in MB. When exceeded before loading, skips without reading into memory. */
+  maxSyncMB?: number;
+}
+
+export type ReadOriginalResult =
+  | { status: 'ok'; buffer: Buffer }
+  | { status: 'threshold'; bytes: number };
+
+/**
+ * Loads an Original into a Buffer unless a known pre-read size (media record `size` in KB,
+ * local `stat`, or HTTP `Content-Length`) already exceeds `maxSyncMB`.
+ */
+export async function readOriginalWithinLimit(source: OriginalSource): Promise<ReadOriginalResult> {
+  if (source.sizeKB !== undefined && source.sizeKB !== null && Number.isFinite(source.sizeKB) && source.sizeKB >= 0) {
+    const recordBytes = Math.round(source.sizeKB * 1000);
+    if (exceedsMaxSyncMB(recordBytes, source.maxSyncMB)) {
+      return { status: 'threshold', bytes: recordBytes };
+    }
+  }
+
+  if (/^https?:\/\//i.test(source.url)) {
+    const res = await fetch(source.url);
+    if (!res.ok) throw new Error(`Could not download ${source.url}: HTTP ${res.status}`);
+    const rawLen = res.headers.get('content-length');
+    if (rawLen !== null && /^\d+$/.test(rawLen.trim())) {
+      const contentLength = Number(rawLen.trim());
+      if (exceedsMaxSyncMB(contentLength, source.maxSyncMB)) {
+        await res.body?.cancel().catch(() => {});
+        return { status: 'threshold', bytes: contentLength };
+      }
+    }
+    return { status: 'ok', buffer: Buffer.from(await res.arrayBuffer()) };
+  }
+
+  const fullPath = source.publicDir ? path.join(source.publicDir, source.url) : source.url;
+  if (source.maxSyncMB !== undefined) {
+    const st = await fs.promises.stat(fullPath);
+    if (exceedsMaxSyncMB(st.size, source.maxSyncMB)) {
+      return { status: 'threshold', bytes: st.size };
+    }
+  }
+  return { status: 'ok', buffer: await fs.promises.readFile(fullPath) };
+}
+
 let sharpConfigured = false;
 export function configureSharp(): void {
   if (sharpConfigured) return;
@@ -72,7 +136,7 @@ export async function convertImage(
     return { status: 'skipped', reason: 'unsupported' };
   }
 
-  if (options.maxSyncMB !== undefined && input.length > options.maxSyncMB * 1024 * 1024) {
+  if (exceedsMaxSyncMB(input.length, options.maxSyncMB)) {
     return { status: 'skipped', reason: 'threshold' };
   }
 
@@ -101,7 +165,7 @@ export async function convertImage(
     });
   }
 
-  const useLossless = options.lossless === true && options.mime.toLowerCase() === 'image/png';
+  const useLossless = isLosslessForMime(options.lossless, options.mime);
   const webpOptions: sharp.WebpOptions = useLossless
     ? { lossless: true }
     : { quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 };

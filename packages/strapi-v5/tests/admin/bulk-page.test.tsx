@@ -82,7 +82,6 @@ describe('BulkConversion', () => {
       expect(api.start).toHaveBeenCalledWith({
         all: true,
         filter: { folder: undefined, mime: undefined, minSize: undefined, maxSize: undefined },
-        options: { quality: 80, lossless: false, metadata: 'strip', maxWidth: null, maxHeight: null },
       }),
     );
     await waitFor(() => expect(screen.getByText(/completed: 2 converted/i)).toBeTruthy());
@@ -228,10 +227,70 @@ describe('BulkConversion', () => {
         options: {
           quality: 65,
           lossless: false,
-          metadata: 'keep-icc',
           maxWidth: 800,
           maxHeight: null,
         },
+      }),
+    );
+  });
+
+  it('sends no options on a plain start when loaded defaults are unchanged', async () => {
+    const api = makeApi({
+      defaults: vi.fn().mockResolvedValue({
+        quality: 72,
+        lossless: true,
+        metadata: 'keep-icc',
+        maxWidth: 1600,
+        maxHeight: 1200,
+      }),
+    });
+
+    renderBulk(api);
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'hero.png' }));
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start conversion/i })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
+
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ fileIds: [1] }));
+  });
+
+  it('sends no options when defaults fail (e.g. 403) unless the operator explicitly edits a field', async () => {
+    const api = makeApi({
+      defaults: vi.fn().mockRejectedValue(Object.assign(new Error('Forbidden'), { response: { status: 403 } })),
+    });
+
+    renderBulk(api);
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+
+    // Plain start after 403: sends NO options (never hardcoded fallback values).
+    fireEvent.click(screen.getByRole('checkbox', { name: 'hero.png' }));
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start conversion/i })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
+
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ fileIds: [1] }));
+
+    cleanup();
+
+    // Editing one field after 403 sends only that field.
+    const api2 = makeApi({
+      defaults: vi.fn().mockRejectedValue(Object.assign(new Error('Forbidden'), { response: { status: 403 } })),
+    });
+    renderBulk(api2);
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'hero.png' }));
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByLabelText(/^quality$/i)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/^quality$/i), { target: { value: '65' } });
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
+
+    await waitFor(() =>
+      expect(api2.start).toHaveBeenCalledWith({
+        fileIds: [1],
+        options: { quality: 65 },
       }),
     );
   });
@@ -433,7 +492,6 @@ describe('BulkConversion', () => {
           lossless: true,
           metadata: 'keep-icc',
           maxWidth: 1024,
-          maxHeight: null,
         },
       }),
     );
