@@ -278,13 +278,15 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       e.preventDefault();
       e.stopPropagation();
       const pop = strip.querySelector<HTMLElement>(`[${MARK}="popover"]`)!;
-      pop.hidden = !pop.hidden;
+      const open = pop.hidden;
+      pop.hidden = !open;
+      pop.style.display = open ? 'flex' : 'none';
     });
 
     const pop = el('div', 'popover', strip);
     pop.hidden = true;
     pop.style.cssText =
-      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:10;width:280px;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:flex;flex-direction:column;gap:10px';
+      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:10;width:280px;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
     const qLabel = el('label', 'quality-label', pop);
     qLabel.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px';
     const quality = el('input', 'quality', qLabel);
@@ -532,8 +534,11 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         removeInjected();
         return;
       }
+      const directCards = Array.from(dialog.querySelectorAll<HTMLElement>('article[role="button"]'));
+      const cards = directCards.length
+        ? directCards
+        : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
       const article = dialog.querySelector('article');
-      const cards = article ? Array.from(article.querySelectorAll('[role="button"]')) : [];
       if (!article || !cards.length || !defaults) {
         dialog.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove());
         return;
@@ -581,7 +586,43 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       let strip = dialog.querySelector<HTMLElement>(`[${MARK}="strip"]`);
       if (!strip) {
         strip = buildStrip();
-        article.parentElement?.insertBefore(strip, article);
+        if (directCards.length) {
+          let anchor: HTMLElement = directCards[0]!;
+          while (
+            anchor.parentElement &&
+            anchor.parentElement !== dialog &&
+            anchor.parentElement.tagName !== 'FORM' &&
+            !directCards.every((c) => anchor.contains(c))
+          ) {
+            anchor = anchor.parentElement;
+          }
+          const isGridLike = (node: HTMLElement) => {
+            const disp = getComputedStyle(node).display;
+            if (disp.includes('grid')) return true;
+            const kids = Array.from(node.children).filter((c) => c.getAttribute(MARK) !== 'strip');
+            return (
+              kids.length <= 1 ||
+              kids.every((c) => c.matches('article[role="button"]') || !!c.querySelector('article[role="button"]'))
+            );
+          };
+          while (
+            anchor.parentElement &&
+            anchor.parentElement !== dialog &&
+            anchor.parentElement.tagName !== 'FORM' &&
+            isGridLike(anchor)
+          ) {
+            const parent = anchor.parentElement;
+            if (parent === dialog || parent.tagName === 'FORM') break;
+            if (!isGridLike(parent)) {
+              parent.insertBefore(strip, anchor);
+              break;
+            }
+            anchor = parent;
+          }
+          if (!strip.isConnected) anchor.parentElement?.insertBefore(strip, anchor);
+        } else {
+          article.parentElement?.insertBefore(strip, article);
+        }
       }
       renderStrip(strip);
     } catch {

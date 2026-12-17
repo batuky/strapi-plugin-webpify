@@ -389,7 +389,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       `padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;border:1px solid ${!isSlider ? '#4945ff' : '#dcdce4'};` +
       `background:${!isSlider ? '#4945ff' : '#fff'};color:${!isSlider ? '#fff' : '#32324d'};`;
     sliderView.hidden = !isSlider;
+    sliderView.style.display = isSlider ? 'flex' : 'none';
     sideView.hidden = isSlider;
+    sideView.style.display = isSlider ? 'none' : 'grid';
   };
 
   const applyZoom = () => {
@@ -434,7 +436,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       sliderWebpImg.src = result.image;
       webpPane.img.src = result.image;
       sliderWebpImg.hidden = false;
+      sliderWebpImg.style.display = 'block';
       webpPane.img.hidden = false;
+      webpPane.img.style.display = 'block';
 
       const pct = result.originalBytes > 0
         ? Math.round(((result.originalBytes - result.outputBytes) / result.originalBytes) * 100)
@@ -446,7 +450,9 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
       sliderWebpImg.removeAttribute('src');
       webpPane.img.removeAttribute('src');
       sliderWebpImg.hidden = true;
+      sliderWebpImg.style.display = 'none';
       webpPane.img.hidden = true;
+      webpPane.img.style.display = 'none';
       savingsVal.textContent = '—';
       webpSizeVal.textContent = '—';
       resolutionVal.textContent = '—';

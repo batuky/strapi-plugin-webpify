@@ -380,6 +380,38 @@ describe('upload modal (v5 legacy)', () => {
     expect(XMLHttpRequest.prototype.send).toBe(wrapped);
     expect(document.querySelector('[data-webpify]')).toBeNull();
   });
+
+  it('attaches strip, badges, Compare buttons, and intercepts uploads when each card article carries role="button"', async () => {
+    const files = [png('a.png'), jpg('b.jpg')];
+    await attach();
+    document.body.innerHTML = `<div role="dialog" aria-modal="true"><div id="body"><input type="file" multiple /><div data-header-row><p>2 assets</p></div></div></div>`;
+    const input = document.querySelector('input')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const urls = files.map((f) => URL.createObjectURL(f));
+    const body = document.getElementById('body')!;
+    body.insertAdjacentHTML(
+      'beforeend',
+      `<div data-grid style="display:grid">${files
+        .map(
+          (f, i) =>
+            `<div data-grid-item><article role="button"><div><img src="${urls[i]}"></div><h2><span>${f.name}</span></h2></article></div>`,
+        )
+        .join('')}</div>`,
+    );
+    await tick();
+
+    expect(strip()).not.toBeNull();
+    expect(badges()).toHaveLength(2);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(2);
+    // Strip must be placed in the full-width column, not squeezed into a single grid cell.
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+
+    badges()[0]!.click();
+    const fd = upload(files);
+    expect(infos(fd).map((i) => i.webpify.convert)).toEqual([false, true]);
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

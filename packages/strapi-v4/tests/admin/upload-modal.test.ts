@@ -8,6 +8,7 @@ import {
   pickFile,
   recordXhr,
   renderPendingModal,
+  renderPendingModal426,
   sentFileInfo,
   stubObjectUrls,
   uploadDefaultsResponse,
@@ -234,5 +235,68 @@ describe('upload modal strip: request carries the choice', () => {
     expect(sent[1]!.body).toBe(form);
     expect(form.getAll('fileInfo')).toHaveLength(1);
     expect(sentFileInfo(sent[1]).webpify.convert).toBe(true);
+  });
+
+  it('attaches strip, badges, Compare buttons, and intercepts uploads on Strapi 4.26.2 markup where article carries role="button"', async () => {
+    install();
+    const a = pickFile(win, makeFile('hero.png', 4000, 'image/png'));
+    const b = pickFile(win, makeFile('photo.jpg', 4000, 'image/jpeg'));
+    const dialog = renderPendingModal426(win.document, [a, b]);
+    await flush();
+
+    const strip = dialog.querySelector('[data-webpify-strip]');
+    expect(strip).not.toBeNull();
+    expect(strip!.querySelector('[data-webpify-count]')!.textContent).toContain('2/2');
+
+    const badges = dialog.querySelectorAll<HTMLElement>('[data-webpify-badge]');
+    const compares = dialog.querySelectorAll<HTMLButtonElement>('[data-webpify-compare]');
+    expect(badges).toHaveLength(2);
+    expect(compares).toHaveLength(2);
+
+    badges[0]!.click();
+    expect(badges[0]!.textContent).toBe('ORIGINAL');
+    expect(compares[0]!.disabled).toBe(true);
+
+    uploadRequest(win, a.file);
+    uploadRequest(win, b.file);
+    expect(sentFileInfo(sent[0]).webpify.convert).toBe(false);
+    expect(sentFileInfo(sent[1]).webpify.convert).toBe(true);
+  });
+
+  it('places the strip in the full-width column outside the card grid (1 or more cards) and keeps the gear popover hidden until toggled', async () => {
+    install();
+    const single = pickFile(win, makeFile('only.png', 4000, 'image/png'));
+    const dialog1 = renderPendingModal426(win.document, [single]);
+    await flush();
+
+    const strip1 = dialog1.querySelector<HTMLElement>('[data-webpify-strip]')!;
+    expect(strip1).not.toBeNull();
+    expect(strip1.closest('[data-grid-item]')).toBeNull();
+    expect(strip1.closest('[data-grid]')).toBeNull();
+    expect(strip1.parentElement).toBe(dialog1.querySelector('[data-column]'));
+
+    const pop1 = strip1.querySelector<HTMLElement>('[data-webpify-popover]')!;
+    expect(pop1.hidden).toBe(true);
+    expect(pop1.style.display).toBe('none');
+
+    const gear1 = strip1.querySelector<HTMLButtonElement>('[data-webpify-gear]')!;
+    gear1.click();
+    expect(pop1.hidden).toBe(false);
+    expect(pop1.style.display).toBe('flex');
+
+    gear1.click();
+    expect(pop1.hidden).toBe(true);
+    expect(pop1.style.display).toBe('none');
+
+    // Also verify with multiple cards in the 4.26.2 grid
+    const a = pickFile(win, makeFile('a.png', 4000, 'image/png'));
+    const b = pickFile(win, makeFile('b.jpg', 4000, 'image/jpeg'));
+    const dialog2 = renderPendingModal426(win.document, [a, b]);
+    await flush();
+
+    const strip2 = dialog2.querySelector<HTMLElement>('[data-webpify-strip]')!;
+    expect(strip2.closest('[data-grid-item]')).toBeNull();
+    expect(strip2.closest('[data-grid]')).toBeNull();
+    expect(strip2.parentElement).toBe(dialog2.querySelector('[data-column]'));
   });
 });

@@ -141,7 +141,30 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   }
 
   // --- modal discovery --------------------------------------------------------
-  const cardsOf = (dialog: Element) => Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  const cardsOf = (dialog: Element) => {
+    const direct = Array.from(dialog.querySelectorAll<HTMLElement>('article[role="button"]'));
+    return direct.length ? direct : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  };
+  const isCardGridOrCell = (node: HTMLElement): boolean => {
+    const display = guard(() => win.getComputedStyle(node).display) ?? '';
+    if (display.includes('grid')) return true;
+    const kids = Array.from(node.children).filter((c) => !c.hasAttribute('data-webpify-strip'));
+    if (kids.length <= 1) return true;
+    return kids.every((c) => c.matches('article[role="button"]') || !!c.querySelector('article[role="button"]'));
+  };
+  const stripHost = (dialog: HTMLElement, cards: HTMLElement[]): HTMLElement | null => {
+    if (cards.length && cards[0]!.matches('article[role="button"]')) {
+      let node: HTMLElement | null = cards[0]!.parentElement;
+      while (node && node !== dialog && node.tagName !== 'FORM' && !cards.every((c) => node!.contains(c))) {
+        node = node.parentElement;
+      }
+      while (node && node.parentElement && node.parentElement !== dialog && node.parentElement.tagName !== 'FORM' && isCardGridOrCell(node)) {
+        node = node.parentElement;
+      }
+      return node;
+    }
+    return dialog.querySelector('article')?.parentElement ?? null;
+  };
   const fileOfCard = (card: HTMLElement): File | undefined => {
     const src = card.querySelector('img')?.getAttribute('src');
     return src ? blobFiles.get(src) : undefined;
@@ -299,8 +322,8 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       s.files = new Set(cards.map(fileOfCard).filter((f): f is File => !!f && isConvertible(f)));
     }
     const view = strip(s).view();
+    const column = stripHost(s.dialog, cards);
     if (!s.strip) {
-      const column = s.dialog.querySelector('article')?.parentElement;
       if (!column) return;
       s.strip = buildStrip(doc, t, {
         toggleAll: () => {
@@ -347,7 +370,6 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         },
       });
     }
-    const column = s.dialog.querySelector('article')?.parentElement;
     if (column && s.strip.el.parentElement !== column) column.prepend(s.strip.el);
     else if (column && column.firstElementChild !== s.strip.el) column.prepend(s.strip.el);
     s.strip.update(view);

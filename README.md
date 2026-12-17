@@ -157,12 +157,12 @@ Provide **either** one uploaded file **or** an existing Media Library file ID (p
 
 - **File mode** (`multipart/form-data`):
   - `file`: single image file
-  - Optional **Conversion options** as form fields: `quality` (`1`–`100`), `lossless` (`true` | `false`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (positive integer or empty/`null`), `maxHeight` (positive integer or empty/`null`), `keepIfLarger` (`true` | `false`)
+  - Optional **Conversion options** as form fields: `quality` (`1`–`100`), `lossless` (`true` | `false`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (positive integer or empty/`null`), `maxHeight` (positive integer or empty/`null`)
 - **ID mode** (`application/json` or `multipart/form-data`):
   - `fileId`: positive integer ID of an existing Media Library file (read through the same local/HTTP path used by bulk conversion; returns `404` if not found)
-  - Optional **Conversion options**: `quality` (`1`–`100`), `lossless` (`boolean`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (`number | null`), `maxHeight` (`number | null`), `keepIfLarger` (`boolean`)
+  - Optional **Conversion options**: `quality` (`1`–`100`), `lossless` (`boolean`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (`number | null`), `maxHeight` (`number | null`)
 
-Omitted Conversion options fall back to the resolved plugin settings.
+Omitted Conversion options fall back to the resolved plugin settings (`keepIfLarger` always comes from plugin settings).
 
 ### Response (`200 OK`, `application/json`)
 

@@ -55,8 +55,8 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
   const el = doc.createElement('div');
   el.setAttribute('data-webpify-strip', '');
   el.style.cssText =
-    'position:relative;display:flex;align-items:center;gap:12px;padding:12px 16px;margin-bottom:16px;' +
-    'background:#f0f0ff;border:1px solid #d9d8ff;border-radius:4px;font-size:14px;color:#32324d;';
+    'position:relative;display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;grid-column:1 / -1;' +
+    'padding:12px 16px;margin-bottom:16px;background:#f0f0ff;border:1px solid #d9d8ff;border-radius:4px;font-size:14px;color:#32324d;';
 
   const toggle = doc.createElement('button');
   toggle.type = 'button';
@@ -88,8 +88,9 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
   pop.setAttribute('data-webpify-popover', '');
   pop.hidden = true;
   pop.style.cssText =
-    'position:absolute;right:16px;top:100%;margin-top:4px;z-index:5;width:280px;padding:16px;background:#fff;' +
-    'border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:flex;flex-direction:column;gap:10px;';
+    'position:absolute;right:16px;top:100%;margin-top:4px;z-index:1000;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
+    'padding:16px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);' +
+    'display:none;flex-direction:column;gap:10px;';
   const qualityLabel = doc.createElement('label');
   qualityLabel.style.cssText = 'display:block;font-weight:600;margin-bottom:4px;font-size:13px;';
   const range = doc.createElement('input');
@@ -193,8 +194,21 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
   gear.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    pop.hidden = !pop.hidden;
-    gear.setAttribute('aria-expanded', String(!pop.hidden));
+    const open = pop.hidden;
+    pop.hidden = !open;
+    pop.style.display = open ? 'flex' : 'none';
+    gear.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const rect = gear.getBoundingClientRect();
+      const vw = doc.defaultView?.innerWidth ?? 0;
+      const vh = doc.defaultView?.innerHeight ?? 0;
+      if (rect.width > 0 && rect.height > 0 && vw > 0 && vh > 0) {
+        pop.style.position = 'fixed';
+        pop.style.right = `${Math.max(8, vw - rect.right)}px`;
+        pop.style.top = `${Math.min(rect.bottom + 4, Math.max(8, vh - 320))}px`;
+        pop.style.marginTop = '0';
+      }
+    }
   });
   range.addEventListener('input', () => {
     const value = Number(range.value);
