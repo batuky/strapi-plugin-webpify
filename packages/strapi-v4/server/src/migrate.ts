@@ -27,7 +27,7 @@ export interface MigrationReport {
 const webpName = (name: string) =>
   /\.(png|jpe?g)$/i.test(name) ? name.replace(/\.(png|jpe?g)$/i, '.webp') : `${name}.webp`;
 
-async function readOriginal(strapi: any, file: { url: string }): Promise<Buffer> {
+export async function readOriginal(strapi: any, file: { url: string }): Promise<Buffer> {
   if (/^https?:\/\//i.test(file.url)) {
     const res = await fetch(file.url);
     if (!res.ok) throw new Error(`Could not download ${file.url}: HTTP ${res.status}`);
