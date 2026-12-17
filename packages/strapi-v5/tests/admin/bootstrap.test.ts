@@ -42,7 +42,17 @@ describe('v5 admin bootstrap (Media Library detection)', () => {
     localStorage.clear();
     getMock.mockReset();
     getMock.mockResolvedValue({
-      data: { data: { convertOnUpload: true, quality: 80, excludedFolders: [] } },
+      data: {
+        data: {
+          convertOnUpload: true,
+          quality: 80,
+          lossless: false,
+          metadata: 'strip',
+          maxWidth: null,
+          maxHeight: null,
+          excludedFolders: [],
+        },
+      },
     });
     XMLHttpRequest.prototype.open = function (this: any, _m: string, url: string) {
       this.__url = url;
@@ -155,7 +165,14 @@ describe('v5 admin bootstrap (Media Library detection)', () => {
     expect(JSON.parse(String(fd.get('fileInfo')))).toEqual({
       name: 'legacy.png',
       folder: null,
-      webpify: { convert: true, quality: 80 },
+      webpify: {
+        convert: true,
+        quality: 80,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: null,
+        maxHeight: null,
+      },
     });
   });
 });
