@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { describe, expect, it } from 'vitest';
-import { convertImage } from '../src/index';
+import { describe, expect, it, vi } from 'vitest';
+import { convertImage, exceedsMaxSyncMB, isLosslessForMime, readOriginalWithinLimit } from '../src/index';
 
 // Deterministic noisy raster so encoders cannot shrink it to nothing.
 function noise(width: number, height: number, channels: 3 | 4): Buffer {
@@ -404,6 +406,114 @@ describe('convertImage (seam 3: converter decisions)', () => {
       expect(withUndefined.status).toBe('converted');
       if (baseline.status !== 'converted' || withUndefined.status !== 'converted') return;
       expect(withUndefined.buffer.equals(baseline.buffer)).toBe(true);
+    });
+  });
+
+  describe('isLosslessForMime', () => {
+    it('returns true only when lossless is true and MIME is PNG (case-insensitive)', () => {
+      expect(isLosslessForMime(true, 'image/png')).toBe(true);
+      expect(isLosslessForMime(true, 'IMAGE/PNG')).toBe(true);
+      expect(isLosslessForMime(false, 'image/png')).toBe(false);
+      expect(isLosslessForMime(undefined, 'image/png')).toBe(false);
+      expect(isLosslessForMime(true, 'image/jpeg')).toBe(false);
+      expect(isLosslessForMime(true, 'image/jpg')).toBe(false);
+      expect(isLosslessForMime(true, 'image/webp')).toBe(false);
+    });
+  });
+
+  describe('exceedsMaxSyncMB & readOriginalWithinLimit', () => {
+    it('compares bytes against maxSyncMB cleanly', () => {
+      expect(exceedsMaxSyncMB(1024 * 1024, 1)).toBe(false);
+      expect(exceedsMaxSyncMB(1024 * 1024 + 1, 1)).toBe(true);
+      expect(exceedsMaxSyncMB(999_999_999, undefined)).toBe(false);
+      expect(exceedsMaxSyncMB(null, 1)).toBe(false);
+      expect(exceedsMaxSyncMB(undefined, 1)).toBe(false);
+    });
+
+    it('skips as threshold from media record sizeKB without touching disk or network', async () => {
+      const readSpy = vi.spyOn(fs.promises, 'readFile');
+      const statSpy = vi.spyOn(fs.promises, 'stat');
+      try {
+        const res = await readOriginalWithinLimit({
+          url: '/uploads/nonexistent-huge.png',
+          publicDir: os.tmpdir(),
+          sizeKB: 60, // ~60 KB > 0.05 MB (~52.4 KB)
+          maxSyncMB: 0.05,
+        });
+        expect(res).toEqual({ status: 'threshold', bytes: 60_000 });
+        expect(readSpy).not.toHaveBeenCalled();
+        expect(statSpy).not.toHaveBeenCalled();
+      } finally {
+        readSpy.mockRestore();
+        statSpy.mockRestore();
+      }
+    });
+
+    it('skips as threshold from local file stat before calling readFile', async () => {
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'webpify-precheck-'));
+      const readSpy = vi.spyOn(fs.promises, 'readFile');
+      try {
+        const filePath = path.join(tmpDir, 'big.png');
+        await fs.promises.writeFile(filePath, Buffer.alloc(60 * 1024, 0x41));
+        const res = await readOriginalWithinLimit({
+          url: 'big.png',
+          publicDir: tmpDir,
+          sizeKB: 1, // stale small DB size; stat reveals actual 60 KiB
+          maxSyncMB: 0.05,
+        });
+        expect(res).toEqual({ status: 'threshold', bytes: 60 * 1024 });
+        expect(readSpy).not.toHaveBeenCalled();
+      } finally {
+        readSpy.mockRestore();
+        await fs.promises.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('skips as threshold from HTTP Content-Length without buffering the body', async () => {
+      let bodyFullySent = false;
+      const server = http.createServer((_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': String(100 * 1024),
+        });
+        // Do not send the full 100 KB; if the client tries to read arrayBuffer(), it would hang.
+        res.write(Buffer.alloc(16, 0x42));
+        res.on('finish', () => {
+          bodyFullySent = true;
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as { port: number };
+      try {
+        const res = await readOriginalWithinLimit({
+          url: `http://127.0.0.1:${port}/huge.png`,
+          sizeKB: null,
+          maxSyncMB: 0.05,
+        });
+        expect(res).toEqual({ status: 'threshold', bytes: 100 * 1024 });
+        expect(bodyFullySent).toBe(false);
+      } finally {
+        server.closeAllConnections?.();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
+
+    it('reads local and HTTP originals normally when within maxSyncMB', async () => {
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'webpify-precheck-ok-'));
+      try {
+        const payload = Buffer.from('small-image-bytes');
+        await fs.promises.writeFile(path.join(tmpDir, 'ok.png'), payload);
+        const res = await readOriginalWithinLimit({
+          url: 'ok.png',
+          publicDir: tmpDir,
+          sizeKB: 0.02,
+          maxSyncMB: 0.05,
+        });
+        expect(res.status).toBe('ok');
+        if (res.status === 'ok') expect(res.buffer.equals(payload)).toBe(true);
+      } finally {
+        await fs.promises.rm(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 });

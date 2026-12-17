@@ -1,7 +1,12 @@
 import fs from 'node:fs';
-import { parsePreviewOptions, renderPreview } from '@strapi-plugin-webpify/core';
+import {
+  buildSkippedPreview,
+  mergeConversionOptions,
+  parsePreviewOptions,
+  renderPreview,
+} from '@strapi-plugin-webpify/core';
 import { FILE_UID } from './candidates';
-import { readOriginal } from './migrate';
+import { readOriginalChecked } from './migrate';
 import { resolveSettings } from './settings';
 
 const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
@@ -44,6 +49,7 @@ export async function handlePreview(strapi: any, ctx: any): Promise<void> {
   }
 
   const settings = await resolveSettings(strapi);
+  const effective = mergeConversionOptions(settings, parsed.options);
   let input: Buffer;
   let mime: string;
 
@@ -65,21 +71,30 @@ export async function handlePreview(strapi: any, ctx: any): Promise<void> {
       ctx.notFound('Media file not found');
       return;
     }
-    input = await readOriginal(strapi, existing);
     mime = existing.mime;
+    const loaded = await readOriginalChecked(strapi, existing, settings.maxSyncMB);
+    if (loaded.status === 'threshold') {
+      ctx.body = {
+        data: buildSkippedPreview(loaded.bytes, 'threshold', {
+          mime,
+          lossless: effective.lossless,
+          quality: effective.quality,
+        }),
+      };
+      return;
+    }
+    input = loaded.buffer;
   }
 
-  const maxWidth = parsed.options.maxWidth === null ? undefined : (parsed.options.maxWidth ?? settings.maxWidth ?? undefined);
-  const maxHeight = parsed.options.maxHeight === null ? undefined : (parsed.options.maxHeight ?? settings.maxHeight ?? undefined);
   const result = await renderPreview(input, {
     mime,
-    quality: parsed.options.quality ?? settings.quality,
-    lossless: parsed.options.lossless ?? settings.lossless,
-    metadata: parsed.options.metadata ?? settings.metadata,
-    maxWidth,
-    maxHeight,
+    quality: effective.quality,
+    lossless: effective.lossless,
+    metadata: effective.metadata,
+    maxWidth: effective.maxWidth ?? undefined,
+    maxHeight: effective.maxHeight ?? undefined,
     effort: settings.effort,
-    keepIfLarger: parsed.options.keepIfLarger ?? settings.keepIfLarger,
+    keepIfLarger: settings.keepIfLarger,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
   });

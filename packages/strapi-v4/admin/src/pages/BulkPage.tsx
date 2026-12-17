@@ -104,7 +104,8 @@ const Page = () => {
   const [optMetadata, setOptMetadata] = useState<MetadataMode>(DEFAULT_CONVERSION_OPTIONS.metadata);
   const [optMaxWidth, setOptMaxWidth] = useState<number | undefined>(undefined);
   const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
-  const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
+  const loadedDefaultsRef = useRef<ConversionOptions | null>(null);
+  const editedFieldsRef = useRef<Set<keyof ConversionOptions>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout>>();
   /**
    * Conversion options edited in the Candidate Comparison dialog are retained
@@ -171,24 +172,28 @@ const Page = () => {
     };
   }, [get, poll]);
 
+  const fetchServerDefaults = async (): Promise<ConversionOptions | null> => {
+    try {
+      const res = await get('/webpify/upload-defaults');
+      const base: Partial<ConversionOptions> | undefined = res.data?.data;
+      if (!base || typeof base !== 'object') return null;
+      return {
+        quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
+        lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
+        metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
+        maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
+        maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const resolveInitialOptions = async (): Promise<ConversionOptions> => {
     if (triedOptionsRef.current) {
       return { ...triedOptionsRef.current };
     }
-    let base: Partial<ConversionOptions> = {};
-    try {
-      const res = await get('/webpify/upload-defaults');
-      base = res.data?.data ?? {};
-    } catch {
-      base = {};
-    }
-    return {
-      quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
-      lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
-      metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
-      maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
-      maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
-    };
+    return (await fetchServerDefaults()) ?? { ...DEFAULT_CONVERSION_OPTIONS };
   };
 
   const openComparison = async (candidate: Candidate) => {
@@ -221,8 +226,18 @@ const Page = () => {
   };
 
   const openStartDialog = async (target: 'selected' | 'all') => {
-    const initial = await resolveInitialOptions();
-    setFallbackQuality(initial.quality);
+    const loaded = await fetchServerDefaults();
+    const initial = triedOptionsRef.current
+      ? { ...triedOptionsRef.current }
+      : (loaded ?? { ...DEFAULT_CONVERSION_OPTIONS });
+    loadedDefaultsRef.current = loaded;
+    const preEdited = new Set<keyof ConversionOptions>();
+    if (!loaded && triedOptionsRef.current) {
+      for (const key of ['quality', 'lossless', 'metadata', 'maxWidth', 'maxHeight'] as const) {
+        if (triedOptionsRef.current[key] !== DEFAULT_CONVERSION_OPTIONS[key]) preEdited.add(key);
+      }
+    }
+    editedFieldsRef.current = preEdited;
     setOptQuality(initial.quality);
     setOptLossless(initial.lossless);
     setOptMetadata(initial.metadata);
@@ -235,15 +250,28 @@ const Page = () => {
     if (!startTarget) return;
     setStarting(true);
     try {
-      const options: ConversionOptions = {
-        quality: optQuality ?? fallbackQuality,
-        lossless: optLossless,
-        metadata: optMetadata,
-        maxWidth: optMaxWidth ?? null,
-        maxHeight: optMaxHeight ?? null,
-      };
-      const body =
-        startTarget === 'all' ? { all: true, filters, options } : { fileIds: [...selected], options };
+      const currentMaxWidth = optMaxWidth ?? null;
+      const currentMaxHeight = optMaxHeight ?? null;
+      const changed: Partial<ConversionOptions> = {};
+      const defaults = loadedDefaultsRef.current;
+      if (defaults) {
+        if (optQuality !== undefined && optQuality !== defaults.quality) changed.quality = optQuality;
+        if (optLossless !== defaults.lossless) changed.lossless = optLossless;
+        if (optMetadata !== defaults.metadata) changed.metadata = optMetadata;
+        if (currentMaxWidth !== defaults.maxWidth) changed.maxWidth = currentMaxWidth;
+        if (currentMaxHeight !== defaults.maxHeight) changed.maxHeight = currentMaxHeight;
+      } else {
+        const edited = editedFieldsRef.current;
+        if (edited.has('quality') && optQuality !== undefined) changed.quality = optQuality;
+        if (edited.has('lossless')) changed.lossless = optLossless;
+        if (edited.has('metadata')) changed.metadata = optMetadata;
+        if (edited.has('maxWidth')) changed.maxWidth = currentMaxWidth;
+        if (edited.has('maxHeight')) changed.maxHeight = currentMaxHeight;
+      }
+      const hasOptions = Object.keys(changed).length > 0;
+      const body: Record<string, unknown> =
+        startTarget === 'all' ? { all: true, filters } : { fileIds: [...selected] };
+      if (hasOptions) body.options = changed;
       await start(body);
       setStartTarget(null);
     } finally {
@@ -494,7 +522,10 @@ const Page = () => {
                 label={t('settings.quality.label')}
                 hint={t('settings.quality.hint')}
                 value={optQuality}
-                onValueChange={setOptQuality}
+                onValueChange={(v: number | undefined) => {
+                  editedFieldsRef.current.add('quality');
+                  setOptQuality(v);
+                }}
               />
               <ToggleInput
                 name="bulkLossless"
@@ -503,14 +534,20 @@ const Page = () => {
                 onLabel={t('settings.on')}
                 offLabel={t('settings.off')}
                 checked={optLossless}
-                onChange={(e: any) => setOptLossless(e.target.checked)}
+                onChange={(e: any) => {
+                  editedFieldsRef.current.add('lossless');
+                  setOptLossless(e.target.checked);
+                }}
               />
               <SingleSelect
                 name="bulkMetadata"
                 label={t('settings.metadata.label')}
                 hint={t('settings.metadata.hint')}
                 value={optMetadata}
-                onChange={(v: string) => setOptMetadata(v as MetadataMode)}
+                onChange={(v: string) => {
+                  editedFieldsRef.current.add('metadata');
+                  setOptMetadata(v as MetadataMode);
+                }}
               >
                 <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
                 <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
@@ -522,7 +559,10 @@ const Page = () => {
                       name="bulkMaxWidth"
                       label={t('settings.maxWidth.label')}
                       value={optMaxWidth}
-                      onValueChange={setOptMaxWidth}
+                      onValueChange={(v: number | undefined) => {
+                        editedFieldsRef.current.add('maxWidth');
+                        setOptMaxWidth(v);
+                      }}
                     />
                   </Box>
                   <Box flex="1">
@@ -530,7 +570,10 @@ const Page = () => {
                       name="bulkMaxHeight"
                       label={t('settings.maxHeight.label')}
                       value={optMaxHeight}
-                      onValueChange={setOptMaxHeight}
+                      onValueChange={(v: number | undefined) => {
+                        editedFieldsRef.current.add('maxHeight');
+                        setOptMaxHeight(v);
+                      }}
                     />
                   </Box>
                 </Flex>

@@ -81,7 +81,7 @@ export interface BulkApi {
     fileIds?: number[];
     all?: boolean;
     filter?: Omit<CandidateQuery, 'page' | 'pageSize'>;
-    options?: BulkConversionOptions;
+    options?: Partial<BulkConversionOptions>;
   }): Promise<JobView>;
   job(id: number): Promise<JobView>;
   pause(id: number): Promise<JobView>;
@@ -120,7 +120,8 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   const [optMetadata, setOptMetadata] = useState<MetadataMode>(DEFAULT_CONVERSION_OPTIONS.metadata);
   const [optMaxWidth, setOptMaxWidth] = useState<number | undefined>(undefined);
   const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
-  const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
+  const loadedDefaultsRef = useRef<BulkConversionOptions | null>(null);
+  const editedFieldsRef = useRef<Set<keyof BulkConversionOptions>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout>>();
   /**
    * Conversion options edited in the Candidate Comparison dialog are retained
@@ -215,25 +216,28 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
     }
   };
 
+  const fetchServerDefaults = async (): Promise<BulkConversionOptions | null> => {
+    if (!api.defaults) return null;
+    try {
+      const base = await api.defaults();
+      if (!base || typeof base !== 'object') return null;
+      return {
+        quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
+        lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
+        metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
+        maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
+        maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const resolveInitialOptions = async (): Promise<BulkConversionOptions> => {
     if (triedOptionsRef.current) {
       return { ...triedOptionsRef.current };
     }
-    let base: Partial<BulkConversionOptions> = {};
-    if (api.defaults) {
-      try {
-        base = (await api.defaults()) ?? {};
-      } catch {
-        base = {};
-      }
-    }
-    return {
-      quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
-      lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
-      metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
-      maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
-      maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
-    };
+    return (await fetchServerDefaults()) ?? { ...DEFAULT_CONVERSION_OPTIONS };
   };
 
   const openComparison = async (candidate: Candidate) => {
@@ -266,8 +270,18 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   };
 
   const openStartDialog = async () => {
-    const initial = await resolveInitialOptions();
-    setFallbackQuality(initial.quality);
+    const loaded = await fetchServerDefaults();
+    const initial = triedOptionsRef.current
+      ? { ...triedOptionsRef.current }
+      : (loaded ?? { ...DEFAULT_CONVERSION_OPTIONS });
+    loadedDefaultsRef.current = loaded;
+    const preEdited = new Set<keyof BulkConversionOptions>();
+    if (!loaded && triedOptionsRef.current) {
+      for (const key of ['quality', 'lossless', 'metadata', 'maxWidth', 'maxHeight'] as const) {
+        if (triedOptionsRef.current[key] !== DEFAULT_CONVERSION_OPTIONS[key]) preEdited.add(key);
+      }
+    }
+    editedFieldsRef.current = preEdited;
     setOptQuality(initial.quality);
     setOptLossless(initial.lossless);
     setOptMetadata(initial.metadata);
@@ -279,14 +293,29 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   const confirmStart = async () => {
     setStarting(true);
     try {
-      const options: BulkConversionOptions = {
-        quality: optQuality ?? fallbackQuality,
-        lossless: optLossless,
-        metadata: optMetadata,
-        maxWidth: optMaxWidth ?? null,
-        maxHeight: optMaxHeight ?? null,
-      };
-      const payload = allMatching ? { all: true, filter, options } : { fileIds: [...selected], options };
+      const currentMaxWidth = optMaxWidth ?? null;
+      const currentMaxHeight = optMaxHeight ?? null;
+      const changed: Partial<BulkConversionOptions> = {};
+      const defaults = loadedDefaultsRef.current;
+      if (defaults) {
+        if (optQuality !== undefined && optQuality !== defaults.quality) changed.quality = optQuality;
+        if (optLossless !== defaults.lossless) changed.lossless = optLossless;
+        if (optMetadata !== defaults.metadata) changed.metadata = optMetadata;
+        if (currentMaxWidth !== defaults.maxWidth) changed.maxWidth = currentMaxWidth;
+        if (currentMaxHeight !== defaults.maxHeight) changed.maxHeight = currentMaxHeight;
+      } else {
+        const edited = editedFieldsRef.current;
+        if (edited.has('quality') && optQuality !== undefined) changed.quality = optQuality;
+        if (edited.has('lossless')) changed.lossless = optLossless;
+        if (edited.has('metadata')) changed.metadata = optMetadata;
+        if (edited.has('maxWidth')) changed.maxWidth = currentMaxWidth;
+        if (edited.has('maxHeight')) changed.maxHeight = currentMaxHeight;
+      }
+      const hasOptions = Object.keys(changed).length > 0;
+      const payload: Parameters<BulkApi['start']>[0] = allMatching
+        ? { all: true, filter }
+        : { fileIds: [...selected] };
+      if (hasOptions) payload.options = changed;
       const view = await api.start(payload);
       triedOptionsRef.current = null;
       setStartOpen(false);
@@ -503,19 +532,34 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
               </Dialog.Description>
               <Field.Root name="bulkQuality" hint={t('settings.quality.hint')}>
                 <Field.Label>{t('settings.quality')}</Field.Label>
-                <NumberInput value={optQuality} onValueChange={setOptQuality} />
+                <NumberInput
+                  value={optQuality}
+                  onValueChange={(v: number | undefined) => {
+                    editedFieldsRef.current.add('quality');
+                    setOptQuality(v);
+                  }}
+                />
                 <Field.Hint />
               </Field.Root>
               <Field.Root name="bulkLossless" hint={t('settings.lossless.hint')}>
                 <Field.Label>{t('settings.lossless')}</Field.Label>
-                <Toggle checked={optLossless} onChange={(e: any) => setOptLossless(e.target.checked)} />
+                <Toggle
+                  checked={optLossless}
+                  onChange={(e: any) => {
+                    editedFieldsRef.current.add('lossless');
+                    setOptLossless(e.target.checked);
+                  }}
+                />
                 <Field.Hint />
               </Field.Root>
               <Field.Root name="bulkMetadata" hint={t('settings.metadata.hint')}>
                 <Field.Label>{t('settings.metadata')}</Field.Label>
                 <SingleSelect
                   value={optMetadata}
-                  onChange={(v: string | number) => setOptMetadata(String(v) as MetadataMode)}
+                  onChange={(v: string | number) => {
+                    editedFieldsRef.current.add('metadata');
+                    setOptMetadata(String(v) as MetadataMode);
+                  }}
                 >
                   <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
                   <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
@@ -527,13 +571,25 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
                   <Box flex="1">
                     <Field.Root name="bulkMaxWidth">
                       <Field.Label>{t('settings.maxWidth')}</Field.Label>
-                      <NumberInput value={optMaxWidth} onValueChange={setOptMaxWidth} />
+                      <NumberInput
+                        value={optMaxWidth}
+                        onValueChange={(v: number | undefined) => {
+                          editedFieldsRef.current.add('maxWidth');
+                          setOptMaxWidth(v);
+                        }}
+                      />
                     </Field.Root>
                   </Box>
                   <Box flex="1">
                     <Field.Root name="bulkMaxHeight">
                       <Field.Label>{t('settings.maxHeight')}</Field.Label>
-                      <NumberInput value={optMaxHeight} onValueChange={setOptMaxHeight} />
+                      <NumberInput
+                        value={optMaxHeight}
+                        onValueChange={(v: number | undefined) => {
+                          editedFieldsRef.current.add('maxHeight');
+                          setOptMaxHeight(v);
+                        }}
+                      />
                     </Field.Root>
                   </Box>
                 </Flex>
