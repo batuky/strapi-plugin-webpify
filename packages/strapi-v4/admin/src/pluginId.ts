@@ -4,6 +4,7 @@ export const PLUGIN_ID = 'webpify';
 export const PERMISSIONS = {
   read: [{ action: `plugin::${PLUGIN_ID}.read`, subject: null }],
   convert: [{ action: `plugin::${PLUGIN_ID}.convert`, subject: null }],
+  delete: [{ action: `plugin::${PLUGIN_ID}.delete`, subject: null }],
   settings: [{ action: `plugin::${PLUGIN_ID}.settings`, subject: null }],
 };
 

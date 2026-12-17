@@ -267,20 +267,43 @@ describe('pairs view, delete, revert and re-migrate (v4)', () => {
   });
 
   describe('permissions', () => {
-    it('requires read for listing pairs and convert for delete, revert and re-migrate', async () => {
+    it('registers read, convert, delete and settings permission actions', async () => {
+      const res = await t.agent.get('/admin/permissions').set(auth(t.adminToken));
+      expect(res.status).toBe(200);
+      const body = JSON.stringify(res.body);
+      for (const action of ['read', 'convert', 'delete', 'settings']) {
+        expect(body).toContain(`plugin::webpify.${action}`);
+      }
+    });
+
+    it('requires read for listing, convert for revert/re-migrate, and delete for deleting pair files', async () => {
       const none = await t.createLimitedAdmin([], 'pairs-none@example.com');
       const reader = await t.createLimitedAdmin(['plugin::webpify.read'], 'pairs-reader@example.com');
-      const orig = await uploadPng('rbac-pair.png');
-      await runJob([orig.id]);
-      const pair = (await getPairs({ pageSize: 50 })).body.data.find((p: any) => p.originalId === orig.id);
+      const converter = await t.createLimitedAdmin(['plugin::webpify.convert'], 'pairs-converter@example.com');
+      const origA = await uploadPng('rbac-pair-a.png');
+      const origB = await uploadPng('rbac-pair-b.png');
+      await runJob([origA.id, origB.id]);
+      const allPairs = (await getPairs({ pageSize: 50 })).body.data;
+      const pairA = allPairs.find((p: any) => p.originalId === origA.id);
+      const pairB = allPairs.find((p: any) => p.originalId === origB.id);
 
       expect((await t.agent.get('/webpify/pairs')).status).toBe(401);
       expect((await getPairs({}, none)).status).toBe(403);
       expect((await getPairs({}, reader)).status).toBe(200);
 
-      expect((await deletePairFiles([orig.id], reader)).status).toBe(403);
-      expect((await revertPair(pair.id, reader)).status).toBe(403);
-      expect((await remigratePair(pair.id, reader)).status).toBe(403);
+      expect((await deletePairFiles([origA.id], reader)).status).toBe(403);
+      expect((await revertPair(pairA.id, reader)).status).toBe(403);
+      expect((await remigratePair(pairA.id, reader)).status).toBe(403);
+
+      // Role with convert but not delete: 403 on delete, allowed to re-migrate and revert.
+      expect((await deletePairFiles([origA.id], converter)).status).toBe(403);
+      expect(await t.findFile(origA.id)).toBeTruthy();
+      expect((await remigratePair(pairA.id, converter)).status).toBe(200);
+      expect((await revertPair(pairA.id, converter)).status).toBe(200);
+
+      // Super Admin can delete pair files.
+      expect((await deletePairFiles([origB.id], t.adminToken)).status).toBe(200);
+      expect(await t.findFile(origB.id)).toBeNull();
     });
   });
 

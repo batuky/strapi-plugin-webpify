@@ -12,11 +12,17 @@ const mockGet = vi.fn();
 const mockPost = vi.fn();
 const mockNotify = vi.fn();
 let mockCanConvert = true;
+let mockCanDelete = true;
 
 vi.mock('@strapi/helper-plugin', () => ({
   useFetchClient: () => ({ get: mockGet, post: mockPost }),
   useNotification: () => mockNotify,
-  useRBAC: () => ({ allowedActions: { canConvert: mockCanConvert } }),
+  useRBAC: (perms: Record<string, unknown> = {}) => ({
+    allowedActions: {
+      canConvert: 'convert' in perms ? mockCanConvert : false,
+      canDelete: 'delete' in perms ? mockCanDelete : false,
+    },
+  }),
 }));
 
 vi.mock('@strapi/design-system', () => {
@@ -106,6 +112,7 @@ describe('PairsView (admin jsdom)', () => {
     mockPost.mockReset();
     mockNotify.mockReset();
     mockCanConvert = true;
+    mockCanDelete = true;
   });
 
   afterEach(() => {
@@ -217,5 +224,30 @@ describe('PairsView (admin jsdom)', () => {
     });
     await flush();
     expect(mockPost).toHaveBeenCalledWith('/webpify/pairs/1/revert', {});
+  });
+
+  it('disables delete actions without delete permission while keeping Revert and Re-migrate enabled with convert', async () => {
+    mockCanConvert = true;
+    mockCanDelete = false;
+    const pair = makePair({ stillInUse: true });
+    mockGet.mockResolvedValue({ data: { data: [pair], pagination: { page: 1, pageSize: 20, total: 1, pageCount: 1 } } });
+
+    await renderView();
+
+    const origCheckbox = container.querySelector<HTMLInputElement>('input[aria-label="hero.png"]');
+    expect(origCheckbox).toBeTruthy();
+    expect(origCheckbox!.disabled).toBe(true);
+
+    const deleteBtn = buttonByText('Delete selected');
+    expect(deleteBtn).toBeTruthy();
+    expect(deleteBtn!.disabled).toBe(true);
+
+    const revertBtn = buttonByText('Revert');
+    expect(revertBtn).toBeTruthy();
+    expect(revertBtn!.disabled).toBe(false);
+
+    const remigBtn = buttonByText('Re-migrate');
+    expect(remigBtn).toBeTruthy();
+    expect(remigBtn!.disabled).toBe(false);
   });
 });
