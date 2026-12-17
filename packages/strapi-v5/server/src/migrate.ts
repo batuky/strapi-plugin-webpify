@@ -21,7 +21,7 @@ export interface MigratedPayload {
 
 const withExt = (name: string, ext: string) => String(name).replace(/\.[^.]+$/, '') + ext;
 
-async function readOriginal(strapi: any, file: any): Promise<Buffer> {
+export async function readOriginal(strapi: any, file: any): Promise<Buffer> {
   if (/^https?:\/\//.test(file.url)) {
     const res = await fetch(file.url);
     if (!res.ok) throw new Error(`could not download ${file.url} (${res.status})`);

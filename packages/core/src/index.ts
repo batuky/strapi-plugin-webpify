@@ -11,6 +11,16 @@ export type {
   SkippedResult,
 } from './convert';
 
+export { parsePreviewOptions, renderPreview } from './preview';
+export type {
+  ParsedPreviewOptions,
+  ParsePreviewOptionsResult,
+  PreviewConvertedResult,
+  PreviewMode,
+  PreviewResult,
+  PreviewSkippedResult,
+} from './preview';
+
 export { createContentTypes, JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
 export type {
   ContentTypeAttribute,

@@ -131,6 +131,67 @@ Webpify registers three Admin RBAC actions under **Settings → Roles → Plugin
 | `plugin::webpify.convert` | Start, pause, resume, and cancel bulk jobs; **Re-migrate**, **Revert**, and delete unused Pair files (`POST /jobs`, `POST /jobs/:id/*`, `POST /pairs/*`, `DELETE /pairs/:id/files/:side`). |
 | `plugin::webpify.settings` | View, update, and reset plugin settings in **Settings → Webpify** (`GET /settings`, `PUT /settings`, `DELETE /settings`). |
 
+## Preview Endpoint (Comparison)
+
+Both Strapi v4 and Strapi v5 expose the same Admin route for rendering a **Comparison** preview without saving any media record, file, or **Pair**:
+
+- **Route:** `POST /webpify/preview`
+- **Permission:** `plugin::upload.assets.create` (returns `403` without it)
+- **Limits:** Enforces the same `maxSyncMB` and `maxSyncMegapixels` limits as upload-time conversion.
+
+### Request
+
+Provide **either** one uploaded file **or** an existing Media Library file ID (providing both or neither returns `400`):
+
+- **File mode** (`multipart/form-data`):
+  - `file`: single image file
+  - Optional Conversion options as form fields: `quality` (`1`–`100`), `keepIfLarger` (`true` | `false`)
+- **ID mode** (`application/json` or `multipart/form-data`):
+  - `fileId`: positive integer ID of an existing Media Library file (read through the same local/HTTP path used by bulk conversion; returns `404` if not found)
+  - Optional Conversion options: `quality` (`1`–`100`), `keepIfLarger` (`boolean`)
+
+Omitted Conversion options fall back to the resolved plugin settings.
+
+### Response (`200 OK`, `application/json`)
+
+When converted:
+
+```json
+{
+  "data": {
+    "status": "converted",
+    "image": "data:image/webp;base64,...",
+    "mime": "image/webp",
+    "originalBytes": 48210,
+    "outputBytes": 14320,
+    "width": 1200,
+    "height": 900,
+    "mode": "lossy",
+    "quality": 80,
+    "skipReason": null
+  }
+}
+```
+
+When skipped (`skipReason` is `"larger"`, `"threshold"`, or `"unsupported"`):
+
+```json
+{
+  "data": {
+    "status": "skipped",
+    "image": null,
+    "mime": null,
+    "originalBytes": 48210,
+    "outputBytes": null,
+    "width": null,
+    "height": null,
+    "mode": "lossy",
+    "quality": 80,
+    "skipReason": "threshold"
+  }
+}
+```
+
 ## Usage Migration, Lifecycle Hooks & `afterMigrate`
 
 > **Important:** Bulk conversion, **Re-migrate**, and **Revert** update media relations and in-text URLs directly in the database inside a transaction (see [ADR-0003](docs/adr/0003-direct-db-usage-migration.md)). This preserves `updatedAt` / `updatedBy`, avoids corrupting draft/published states, and keeps bulk jobs fast — **it intentionally does NOT trigger Strapi content-type lifecycle hooks (`beforeUpdate`, `afterUpdate`).**

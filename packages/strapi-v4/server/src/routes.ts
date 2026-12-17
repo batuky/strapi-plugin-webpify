@@ -10,6 +10,12 @@ export const adminRoutes = {
       handler: 'settings.uploadDefaults',
       config: { policies: [{ name: 'admin::hasPermissions', config: { actions: ['plugin::upload.read'] } }] },
     },
+    {
+      method: 'POST',
+      path: '/preview',
+      handler: 'preview.render',
+      config: { policies: [{ name: 'admin::hasPermissions', config: { actions: ['plugin::upload.assets.create'] } }] },
+    },
     { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
     { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },
     { method: 'DELETE', path: '/settings', handler: 'settings.reset', config: requires('settings') },
