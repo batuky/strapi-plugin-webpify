@@ -320,4 +320,35 @@ describe('upload modal Comparison dialog (v5 legacy)', () => {
       { convert: true, quality: 65, lossless: true, metadata: 'keep-icc', maxWidth: 1024, maxHeight: null },
     ]);
   });
+
+  it('sets pointer-events:auto when body has pointer-events:none and prevents pointerdown/mousedown/focusin from dismissing an underlying Radix modal', async () => {
+    document.body.style.pointerEvents = 'none';
+    const renderPreview = vi.fn(async () => CONVERTED_PREVIEW);
+    handle = attachUploadModal({ locale: 'en', loadDefaults: async () => DEFAULTS, renderPreview });
+    await tick();
+
+    await openLegacyModal([png('hero.png')]);
+    document.querySelector<HTMLButtonElement>('[data-webpify="compare"]')!.click();
+    await tick();
+
+    const cmp = document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+    expect(cmp.style.pointerEvents).toBe('auto');
+
+    const outsideDismiss = vi.fn();
+    document.addEventListener('pointerdown', outsideDismiss);
+    document.addEventListener('mousedown', outsideDismiss);
+    document.addEventListener('focusin', outsideDismiss);
+    try {
+      const sideTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+      sideTab.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      sideTab.dispatchEvent(new Event('mousedown', { bubbles: true }));
+      sideTab.dispatchEvent(new Event('focusin', { bubbles: true }));
+      expect(outsideDismiss).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('pointerdown', outsideDismiss);
+      document.removeEventListener('mousedown', outsideDismiss);
+      document.removeEventListener('focusin', outsideDismiss);
+      document.body.style.pointerEvents = '';
+    }
+  });
 });

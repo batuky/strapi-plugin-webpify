@@ -161,6 +161,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   let session: Session | undefined;
   let comparisonHandle: ComparisonDialogHandle | undefined;
   let closeActivePopover: (() => void) | undefined;
+  let activePopover: HTMLElement | undefined;
   let captured: File[] = [];
   const blobFiles = new Map<string, File>();
   const cardFiles = new WeakMap<Element, File>();
@@ -278,11 +279,18 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     gear.style.cssText = 'border:0;background:none;cursor:pointer;font-size:16px';
     gear.textContent = '⚙';
 
-    const pop = el('div', 'popover', strip);
+    activePopover?.remove();
+    const pop = el('div', 'popover', document.body);
     pop.hidden = true;
     pop.style.cssText =
-      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:1000;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
+      'position:fixed;right:8px;top:0;z-index:10000;pointer-events:auto;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
       'padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
+    const stopRadixDismiss = (e: Event) => e.stopPropagation();
+    pop.addEventListener('pointerdown', stopRadixDismiss);
+    pop.addEventListener('mousedown', stopRadixDismiss);
+    pop.addEventListener('focusin', stopRadixDismiss);
+    pop.addEventListener('keydown', stopRadixDismiss);
+    activePopover = pop;
 
     let listenersAttached = false;
     const positionPopover = () => {
@@ -454,41 +462,42 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       saved > 0 ? `${count} · ${t('upload.strip.saving', { size: formatBytes(saved) })}` : count,
     );
     strip.querySelector(`[${MARK}="gear"]`)!.setAttribute('aria-label', t('upload.strip.settings'));
-    const q = strip.querySelector<HTMLInputElement>(`[${MARK}="quality"]`)!;
+    const popRoot = activePopover ?? strip;
+    const q = popRoot.querySelector<HTMLInputElement>(`[${MARK}="quality"]`)!;
     if (q.value !== String(session.quality)) q.value = String(session.quality);
-    const qLabel = strip.querySelector(`[${MARK}="quality-label"]`)!;
+    const qLabel = popRoot.querySelector(`[${MARK}="quality-label"]`)!;
     const qText = t('upload.strip.quality', { q: session.quality });
     if (qLabel.firstChild?.nodeType !== 3) qLabel.insertBefore(document.createTextNode(qText), qLabel.firstChild);
     else if (qLabel.firstChild.textContent !== qText) qLabel.firstChild.textContent = qText;
 
-    const l = strip.querySelector<HTMLInputElement>(`[${MARK}="lossless"]`)!;
+    const l = popRoot.querySelector<HTMLInputElement>(`[${MARK}="lossless"]`)!;
     if (l.checked !== session.lossless) l.checked = session.lossless;
-    setText(strip.querySelector(`[${MARK}="lossless-text"]`)!, t('upload.strip.lossless'));
-    setText(strip.querySelector(`[${MARK}="lossless-hint"]`)!, t('upload.strip.lossless.hint'));
+    setText(popRoot.querySelector(`[${MARK}="lossless-text"]`)!, t('upload.strip.lossless'));
+    setText(popRoot.querySelector(`[${MARK}="lossless-hint"]`)!, t('upload.strip.lossless.hint'));
 
-    setText(strip.querySelector(`[${MARK}="metadata-text"]`)!, t('upload.strip.metadata'));
-    setText(strip.querySelector(`[${MARK}="metadata-strip"]`)!, t('upload.strip.metadata.strip'));
-    setText(strip.querySelector(`[${MARK}="metadata-keep-icc"]`)!, t('upload.strip.metadata.keepIcc'));
-    setText(strip.querySelector(`[${MARK}="metadata-hint"]`)!, t('upload.strip.metadata.hint'));
-    const m = strip.querySelector<HTMLSelectElement>(`[${MARK}="metadata"]`)!;
+    setText(popRoot.querySelector(`[${MARK}="metadata-text"]`)!, t('upload.strip.metadata'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-strip"]`)!, t('upload.strip.metadata.strip'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-keep-icc"]`)!, t('upload.strip.metadata.keepIcc'));
+    setText(popRoot.querySelector(`[${MARK}="metadata-hint"]`)!, t('upload.strip.metadata.hint'));
+    const m = popRoot.querySelector<HTMLSelectElement>(`[${MARK}="metadata"]`)!;
     if (m.value !== session.metadata) m.value = session.metadata;
 
-    setText(strip.querySelector(`[${MARK}="dimensions-label"]`)!, t('upload.strip.maxDimensions'));
-    setText(strip.querySelector(`[${MARK}="dimensions-hint"]`)!, t('upload.strip.maxDimensions.hint'));
-    const mw = strip.querySelector<HTMLInputElement>(`[${MARK}="max-width"]`)!;
+    setText(popRoot.querySelector(`[${MARK}="dimensions-label"]`)!, t('upload.strip.maxDimensions'));
+    setText(popRoot.querySelector(`[${MARK}="dimensions-hint"]`)!, t('upload.strip.maxDimensions.hint'));
+    const mw = popRoot.querySelector<HTMLInputElement>(`[${MARK}="max-width"]`)!;
     setAttr(mw, 'placeholder', t('upload.strip.widthPlaceholder'));
     setAttr(mw, 'aria-label', t('upload.strip.maxWidth'));
     const mwStr = session.maxWidth === null ? '' : String(session.maxWidth);
     if (document.activeElement !== mw && mw.value !== mwStr) mw.value = mwStr;
-    const mh = strip.querySelector<HTMLInputElement>(`[${MARK}="max-height"]`)!;
+    const mh = popRoot.querySelector<HTMLInputElement>(`[${MARK}="max-height"]`)!;
     setAttr(mh, 'placeholder', t('upload.strip.heightPlaceholder'));
     setAttr(mh, 'aria-label', t('upload.strip.maxHeight'));
     const mhStr = session.maxHeight === null ? '' : String(session.maxHeight);
     if (document.activeElement !== mh && mh.value !== mhStr) mh.value = mhStr;
 
-    const r = strip.querySelector<HTMLInputElement>(`[${MARK}="remember"]`)!;
+    const r = popRoot.querySelector<HTMLInputElement>(`[${MARK}="remember"]`)!;
     if (r.checked !== session.remember) r.checked = session.remember;
-    setText(strip.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
+    setText(popRoot.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
   };
 
   const openComparison = (card: Element, file: File) => {
@@ -578,6 +587,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   const removeInjected = () => {
     closeActivePopover?.();
     closeActivePopover = undefined;
+    activePopover?.remove();
+    activePopover = undefined;
     comparisonHandle?.close();
     document.querySelectorAll(`[${MARK}]`).forEach((n) => n.remove());
   };
@@ -609,6 +620,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       if (!match || !defaults) {
         closeActivePopover?.();
         closeActivePopover = undefined;
+        activePopover?.remove();
+        activePopover = undefined;
         dialogs.forEach((d) => d.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove()));
         return;
       }

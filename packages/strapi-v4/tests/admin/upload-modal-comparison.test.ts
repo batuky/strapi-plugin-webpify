@@ -292,4 +292,41 @@ describe('upload modal Comparison dialog (v4)', () => {
       maxHeight: null,
     });
   });
+
+  it('sets pointer-events:auto when body has pointer-events:none and prevents pointerdown/mousedown/focusin from dismissing an underlying Radix modal', async () => {
+    win.document.body.style.pointerEvents = 'none';
+    const post = vi.fn(async () => ({ data: CONVERTED_PREVIEW }));
+    uninstall = installUploadModal({
+      win,
+      api: { ...fakeApi({ '/webpify/upload-defaults': uploadDefaultsResponse() }), post },
+      getLocale: () => 'en',
+    });
+
+    const hero = pickFile(win, makeFile('hero.png', 100_000, 'image/png'));
+    const uploadDialog = renderPendingModal(win.document, [hero]);
+    await flush();
+
+    uploadDialog.querySelector<HTMLButtonElement>('[data-webpify-compare]')!.click();
+    await flush();
+
+    const cmp = win.document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+    expect(cmp.style.pointerEvents).toBe('auto');
+
+    const outsideDismiss = vi.fn();
+    win.document.addEventListener('pointerdown', outsideDismiss);
+    win.document.addEventListener('mousedown', outsideDismiss);
+    win.document.addEventListener('focusin', outsideDismiss);
+    try {
+      const sideTab = cmp.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+      sideTab.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+      sideTab.dispatchEvent(new win.Event('mousedown', { bubbles: true }));
+      sideTab.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+      expect(outsideDismiss).not.toHaveBeenCalled();
+    } finally {
+      win.document.removeEventListener('pointerdown', outsideDismiss);
+      win.document.removeEventListener('mousedown', outsideDismiss);
+      win.document.removeEventListener('focusin', outsideDismiss);
+      win.document.body.style.pointerEvents = '';
+    }
+  });
 });

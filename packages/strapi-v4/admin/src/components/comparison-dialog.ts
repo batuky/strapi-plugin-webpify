@@ -92,7 +92,7 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
   backdrop.setAttribute('aria-label', t('comparison.title', { name: props.fileName }));
   if (props.rootAttr) backdrop.setAttribute(props.rootAttr[0], props.rootAttr[1]);
   backdrop.style.cssText =
-    'position:fixed;inset:0;z-index:9999;background:rgba(33,33,52,.65);display:flex;align-items:center;' +
+    'position:fixed;inset:0;z-index:9999;pointer-events:auto;background:rgba(33,33,52,.65);display:flex;align-items:center;' +
     'justify-content:center;padding:24px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;color:#32324d;';
 
   const modal = doc.createElement('div');
@@ -518,7 +518,11 @@ export function openComparisonDialog(props: ComparisonDialogProps): ComparisonDi
   };
   win.addEventListener('keydown', onKeyDown, true);
 
-  backdrop.addEventListener('keydown', (e) => e.stopPropagation());
+  const stopOutside = (e: Event) => e.stopPropagation();
+  backdrop.addEventListener('keydown', stopOutside);
+  backdrop.addEventListener('pointerdown', stopOutside);
+  backdrop.addEventListener('mousedown', stopOutside);
+  backdrop.addEventListener('focusin', stopOutside);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
       e.preventDefault();

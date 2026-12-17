@@ -567,6 +567,58 @@ describe('upload modal (v5 legacy)', () => {
     const fd = upload(multi);
     expect(infos(fd).map((i) => i.webpify.convert)).toEqual([true, false]);
   });
+
+  it('portals the ⚙ popover outside a transformed overflow-hidden Radix dialog with pointer-events:auto and does not dismiss the dialog on inside interaction', async () => {
+    document.body.style.pointerEvents = 'none';
+    try {
+      await attach();
+      document.body.innerHTML = `
+        <div role="dialog" data-state="open" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);overflow:hidden">
+          <form>
+            <div data-body>
+              <input type="file" multiple />
+              <div data-header-row><p>1 asset ready to upload</p></div>
+              <div data-grid style="display:grid"></div>
+            </div>
+          </form>
+        </div>`;
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const files = [png('hero.png', 4000)];
+      const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const url = URL.createObjectURL(files[0]!);
+      dialog.querySelector('[data-grid]')!.innerHTML = `<div data-grid-item><article role="button"><div><img src="${url}"></div><h2>hero.png</h2></article></div>`;
+      await tick();
+
+      const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+      const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+      expect(pop).not.toBeNull();
+      // Must NOT live inside the transformed/overflow-hidden dialog
+      expect(dialog.contains(pop)).toBe(false);
+      expect(pop.parentElement).toBe(document.body);
+      expect(pop.style.pointerEvents).toBe('auto');
+
+      // Open popover and simulate Radix document-level DismissableLayer listeners
+      const radixDismiss = vi.fn();
+      document.addEventListener('pointerdown', radixDismiss);
+      document.addEventListener('focusin', radixDismiss);
+      try {
+        gear.click();
+        expect(pop.hidden).toBe(false);
+        const mw = pop.querySelector<HTMLInputElement>('[data-webpify="max-width"]')!;
+        mw.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        mw.dispatchEvent(new Event('focusin', { bubbles: true }));
+        expect(radixDismiss).not.toHaveBeenCalled();
+        expect(pop.hidden).toBe(false);
+      } finally {
+        document.removeEventListener('pointerdown', radixDismiss);
+        document.removeEventListener('focusin', radixDismiss);
+      }
+    } finally {
+      document.body.style.pointerEvents = '';
+    }
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });
