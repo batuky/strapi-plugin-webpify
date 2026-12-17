@@ -59,4 +59,26 @@ describe('upload-time conversion (defaults)', () => {
       expect(res.body[0].webpify).toEqual({ status: 'converted' });
     }
   });
+
+  it('resizes uploaded images to fit maxWidth / maxHeight settings', async () => {
+    const saved = await app.admin.put('/webpify/settings', { maxWidth: 100, maxHeight: 100 });
+    expect(saved.status).toBe(200);
+    try {
+      const res = await app.admin.upload({
+        buffer: await makePng(400, 200),
+        filename: 'wide-upload.png',
+        contentType: 'image/png',
+      });
+      expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+      const file = (await app.files()).find((f) => f.name === 'wide-upload.webp')!;
+      expect(file).toBeDefined();
+      expect(file.width).toBe(100);
+      expect(file.height).toBe(50);
+      const info = await imageInfo(app.readUpload(file.url));
+      expect(info.width).toBe(100);
+      expect(info.height).toBe(50);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
 });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, Field, Flex, NumberInput, Toggle, TextInput } from '@strapi/design-system';
+import { Box, Button, Field, Flex, NumberInput, Toggle, TextInput, Typography } from '@strapi/design-system';
 import { getTranslation } from '../pluginId';
 
 export interface EditableSettings {
@@ -8,6 +8,8 @@ export interface EditableSettings {
   quality: number;
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
+  maxWidth: number | null;
+  maxHeight: number | null;
 }
 
 export interface SettingsView {
@@ -37,6 +39,8 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
   const [quality, setQuality] = useState<number | undefined>(view.settings.quality);
   const [folders, setFolders] = useState(view.settings.excludedFolders.join(', '));
   const [keepIfLarger, setKeep] = useState(view.settings.keepIfLarger);
+  const [maxWidth, setMaxWidth] = useState<number | undefined>(view.settings.maxWidth ?? undefined);
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(view.settings.maxHeight ?? undefined);
   const [busy, setBusy] = useState(false);
 
   const run = async (fn: () => Promise<void>) => {
@@ -58,6 +62,8 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
             quality: quality ?? view.defaults.quality,
             excludedFolders: parseFolders(folders),
             keepIfLarger,
+            maxWidth: maxWidth ?? null,
+            maxHeight: maxHeight ?? null,
           }),
         );
       }}
@@ -86,6 +92,26 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
           <Toggle checked={keepIfLarger} onChange={(e: any) => setKeep(e.target.checked)} />
           <Field.Hint />
         </Field.Root>
+
+        <Flex direction="column" alignItems="stretch" gap={2}>
+          <Flex gap={4}>
+            <Box flex="1">
+              <Field.Root name="maxWidth">
+                <Field.Label>{t('settings.maxWidth')}</Field.Label>
+                <NumberInput value={maxWidth} onValueChange={setMaxWidth} />
+              </Field.Root>
+            </Box>
+            <Box flex="1">
+              <Field.Root name="maxHeight">
+                <Field.Label>{t('settings.maxHeight')}</Field.Label>
+                <NumberInput value={maxHeight} onValueChange={setMaxHeight} />
+              </Field.Root>
+            </Box>
+          </Flex>
+          <Typography variant="pi" textColor="neutral600">
+            {t('settings.maxDimensions.hint')}
+          </Typography>
+        </Flex>
 
         <Box>
           <Flex gap={2}>

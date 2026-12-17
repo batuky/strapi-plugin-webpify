@@ -97,6 +97,8 @@ export async function migrateFile(
     keepIfLarger: settings.keepIfLarger,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
+    maxWidth: settings.maxWidth ?? undefined,
+    maxHeight: settings.maxHeight ?? undefined,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 

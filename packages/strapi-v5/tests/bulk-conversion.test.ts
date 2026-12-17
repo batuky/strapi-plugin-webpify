@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type FileRecord, type TestApp } from './helpers/app';
-import { makeJpeg, makePng, makeTinyPng } from './helpers/images';
+import { imageInfo, makeJpeg, makePng, makeTinyPng } from './helpers/images';
 
 const ARTICLE = 'api::article.article';
 
@@ -354,5 +354,32 @@ describe('bulk conversion job', () => {
       expect(afterPause.body.data).toEqual(finished);
       expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
     });
+  });
+
+  it('applies maxWidth / maxHeight to the WebP copy and leaves the Original unchanged', async () => {
+    const orig = await upload('wide-bulk.png', await makePng(400, 200), 'image/png');
+    const saved = await app.admin.put('/webpify/settings', { maxWidth: 100, maxHeight: 100 });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+      const copy = (await webpOf(orig))!;
+      expect(copy).toBeTruthy();
+      expect(copy.width).toBe(100);
+      expect(copy.height).toBe(50);
+      const copyInfo = await imageInfo(app.readUpload(copy.url));
+      expect(copyInfo.width).toBe(100);
+      expect(copyInfo.height).toBe(50);
+
+      const refreshedOrig = (await app.files()).find((f) => f.id === orig.id)!;
+      expect(refreshedOrig.width).toBe(400);
+      expect(refreshedOrig.height).toBe(200);
+      const origInfo = await imageInfo(app.readUpload(refreshedOrig.url));
+      expect(origInfo.width).toBe(400);
+      expect(origInfo.height).toBe(200);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
   });
 });

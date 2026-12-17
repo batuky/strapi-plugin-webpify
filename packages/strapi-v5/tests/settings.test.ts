@@ -30,6 +30,8 @@ describe('settings page API', () => {
       quality: 60,
       excludedFolders: [],
       keepIfLarger: false,
+      maxWidth: null,
+      maxHeight: null,
     });
     expect(res.body.data.defaults.quality).toBe(60);
     expect(res.body.data.overridden).toEqual([]);
@@ -99,6 +101,14 @@ describe('settings page API', () => {
       { convertOnUpload: 'yes' },
       { excludedFolders: 'a' },
       { keepIfLarger: 1 },
+      { maxWidth: 0 },
+      { maxWidth: -100 },
+      { maxWidth: 100.5 },
+      { maxWidth: '800' },
+      { maxHeight: 0 },
+      { maxHeight: -1 },
+      { maxHeight: 50.25 },
+      { maxHeight: true },
       { maxSyncMB: 1 },
       { heapPauseRatio: 0.8 },
       { lockTtlMs: 5000 },
@@ -106,6 +116,22 @@ describe('settings page API', () => {
       expect((await app.admin.put(URL_, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await app.admin.get(URL_)).body.data.overridden).toEqual([]);
+  });
+
+  it('stores, clears, and resets maxWidth and maxHeight', async () => {
+    const saved = await app.admin.put(URL_, { maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings).toMatchObject({ maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.body.data.overridden).toEqual(expect.arrayContaining(['maxWidth', 'maxHeight']));
+
+    const cleared = await app.admin.put(URL_, { maxWidth: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: 1080 });
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: null });
+    expect(reset.body.data.overridden).toEqual([]);
   });
 
   it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
@@ -121,6 +147,8 @@ describe('settings page API', () => {
 describe('config validation', () => {
   it('refuses to boot with an invalid webpify config', async () => {
     await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
+    await expect(bootApp({ webpify: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/i);
+    await expect(bootApp({ webpify: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/i);
     await expect(bootApp({ webpify: { heapPauseRatio: 0.5, heapResumeRatio: 0.6 } })).rejects.toThrow(/heapResumeRatio/i);
   });
 });

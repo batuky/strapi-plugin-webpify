@@ -9,6 +9,8 @@ interface Settings {
   quality: number;
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  maxWidth: number | null;
+  maxHeight: number | null;
 }
 interface View {
   settings: Settings;
@@ -119,6 +121,29 @@ const Page = () => {
               checked={form.keepIfLarger}
               onChange={(e: any) => setForm({ ...form, keepIfLarger: e.target.checked })}
             />
+            <Flex direction="column" alignItems="stretch" gap={2}>
+              <Flex gap={4}>
+                <Box flex="1">
+                  <NumberInput
+                    name="maxWidth"
+                    label={t('settings.maxWidth.label')}
+                    value={form.maxWidth ?? undefined}
+                    onValueChange={(value: number | undefined) => setForm({ ...form, maxWidth: value ?? null })}
+                  />
+                </Box>
+                <Box flex="1">
+                  <NumberInput
+                    name="maxHeight"
+                    label={t('settings.maxHeight.label')}
+                    value={form.maxHeight ?? undefined}
+                    onValueChange={(value: number | undefined) => setForm({ ...form, maxHeight: value ?? null })}
+                  />
+                </Box>
+              </Flex>
+              <Typography variant="pi" textColor="neutral600">
+                {t('settings.maxDimensions.hint')}
+              </Typography>
+            </Flex>
           </Flex>
         </Box>
       </ContentLayout>
