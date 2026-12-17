@@ -111,17 +111,96 @@ describe('renderPreview', () => {
     expect(result.image).toBeNull();
     expect(result.originalBytes).toBe(tinyPng.length);
   });
+
+  it('reports lossless mode with null quality for PNG when lossless is true', async () => {
+    const input = await makePng(64, 48);
+    const result = await renderPreview(input, { mime: 'image/png', quality: 60, lossless: true });
+
+    expect(result.status).toBe('converted');
+    if (result.status !== 'converted') return;
+    expect(result.mode).toBe('lossless');
+    expect(result.quality).toBeNull();
+    expect(result.width).toBe(64);
+    expect(result.height).toBe(48);
+  });
+
+  it('ignores lossless for JPEG and reports lossy mode with quality', async () => {
+    const input = await sharp(photoLike(64, 48), { raw: { width: 64, height: 48, channels: 3 } })
+      .jpeg({ quality: 95 })
+      .toBuffer();
+    const result = await renderPreview(input, { mime: 'image/jpeg', quality: 70, lossless: true });
+
+    expect(result.status).toBe('converted');
+    if (result.status !== 'converted') return;
+    expect(result.mode).toBe('lossy');
+    expect(result.quality).toBe(70);
+  });
+
+  it('applies maxWidth and maxHeight resizing in preview output', async () => {
+    const input = await makePng(120, 60);
+    const result = await renderPreview(input, {
+      mime: 'image/png',
+      quality: 80,
+      maxWidth: 60,
+      maxHeight: 60,
+    });
+
+    expect(result.status).toBe('converted');
+    if (result.status !== 'converted') return;
+    expect(result.width).toBe(60);
+    expect(result.height).toBe(30);
+  });
 });
 
 describe('parsePreviewOptions', () => {
-  it('parses JSON and multipart string values for quality, keepIfLarger, and fileId', () => {
-    expect(parsePreviewOptions({ quality: 65, keepIfLarger: true, fileId: 42 })).toEqual({
+  it('parses JSON and multipart string values for all preview Conversion options', () => {
+    expect(
+      parsePreviewOptions({
+        quality: 65,
+        keepIfLarger: true,
+        fileId: 42,
+        lossless: true,
+        metadata: 'keep-icc',
+        maxWidth: 1920,
+        maxHeight: 1080,
+      }),
+    ).toEqual({
       ok: true,
-      options: { quality: 65, keepIfLarger: true, fileId: 42 },
+      options: {
+        quality: 65,
+        keepIfLarger: true,
+        fileId: 42,
+        lossless: true,
+        metadata: 'keep-icc',
+        maxWidth: 1920,
+        maxHeight: 1080,
+      },
     });
-    expect(parsePreviewOptions({ quality: '65', keepIfLarger: 'false', fileId: '42' })).toEqual({
+    expect(
+      parsePreviewOptions({
+        quality: '65',
+        keepIfLarger: 'false',
+        fileId: '42',
+        lossless: 'true',
+        metadata: 'strip',
+        maxWidth: '1280',
+        maxHeight: '720',
+      }),
+    ).toEqual({
       ok: true,
-      options: { quality: 65, keepIfLarger: false, fileId: 42 },
+      options: {
+        quality: 65,
+        keepIfLarger: false,
+        fileId: 42,
+        lossless: true,
+        metadata: 'strip',
+        maxWidth: 1280,
+        maxHeight: 720,
+      },
+    });
+    expect(parsePreviewOptions({ maxWidth: null, maxHeight: '' })).toEqual({
+      ok: true,
+      options: { maxWidth: null, maxHeight: null },
     });
     expect(parsePreviewOptions({})).toEqual({
       ok: true,
@@ -139,6 +218,13 @@ describe('parsePreviewOptions', () => {
       { fileId: 0 },
       { fileId: -3 },
       { fileId: 'abc' },
+      { lossless: 'yes' },
+      { metadata: 'keep-all' },
+      { maxWidth: 0 },
+      { maxWidth: -10 },
+      { maxWidth: 'wide' },
+      { maxHeight: 0 },
+      { maxHeight: 12.5 },
     ]) {
       const res = parsePreviewOptions(bad);
       expect(res.ok, JSON.stringify(bad)).toBe(false);

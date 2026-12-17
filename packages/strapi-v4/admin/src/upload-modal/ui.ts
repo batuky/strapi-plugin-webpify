@@ -257,3 +257,27 @@ export function paintBadge(badge: HTMLElement, converting: boolean, t: Translate
   badge.style.background = converting ? '#4945ff' : '#dcdce4';
   badge.style.color = converting ? '#fff' : '#32324d';
 }
+
+export function buildCompareButton(doc: Document, onClick: () => void): HTMLButtonElement {
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('data-webpify-compare', '');
+  btn.style.cssText =
+    'position:absolute;right:8px;top:8px;z-index:2;border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;' +
+    'font-size:11px;font-weight:600;background:#fff;color:#32324d;cursor:pointer;';
+  const swallow = (e: Event) => e.stopPropagation();
+  btn.addEventListener('keydown', swallow);
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!btn.disabled) onClick();
+  });
+  return btn;
+}
+
+export function paintCompareButton(btn: HTMLButtonElement, converting: boolean, t: Translate) {
+  setText(btn, t('comparison.open'));
+  btn.disabled = !converting;
+  btn.style.opacity = converting ? '1' : '0.5';
+  btn.style.cursor = converting ? 'pointer' : 'not-allowed';
+}

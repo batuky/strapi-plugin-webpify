@@ -1,5 +1,11 @@
 import { messagesFor } from '../translations';
 import { getTranslation } from '../pluginId';
+import {
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonOptions,
+  type ComparisonPreviewResult,
+} from '../components/comparison-dialog';
 import { wrapXhr, type FileChoice, type MetadataMode } from './xhr';
 
 /**
@@ -30,6 +36,7 @@ export interface UploadModalOptions {
   locale: string;
   loadDefaults: () => Promise<UploadDefaults>;
   loadFolder?: (id: string) => Promise<FolderInfo | null>;
+  renderPreview?: (file: File, options: ComparisonOptions) => Promise<ComparisonPreviewResult>;
 }
 
 export interface UploadModalHandle {
@@ -152,6 +159,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
 
   let defaults: UploadDefaults | undefined;
   let session: Session | undefined;
+  let comparisonHandle: ComparisonDialogHandle | undefined;
   let captured: File[] = [];
   const blobFiles = new Map<string, File>();
   const cardFiles = new WeakMap<Element, File>();
@@ -423,6 +431,44 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     setText(strip.querySelector(`[${MARK}="remember-text"]`)!, t('upload.strip.remember'));
   };
 
+  const openComparison = (card: Element, file: File) => {
+    if (!session || !options.renderPreview) return;
+    comparisonHandle?.close();
+    const existingSrc = card.querySelector('img')?.getAttribute('src');
+    let createdUrl: string | undefined;
+    const originalUrl = existingSrc || (createdUrl = originalCreate.call(URL, file));
+    const renderPreview = options.renderPreview;
+    comparisonHandle = openComparisonDialog({
+      doc: document,
+      fileName: file.name,
+      originalUrl,
+      options: {
+        quality: session.quality,
+        lossless: session.lossless,
+        metadata: session.metadata,
+        maxWidth: session.maxWidth,
+        maxHeight: session.maxHeight,
+      },
+      renderPreview: (opts) => renderPreview(file, opts),
+      onOptionsChange: (next) => {
+        if (!session) return;
+        session.quality = next.quality;
+        session.lossless = next.lossless;
+        session.metadata = next.metadata;
+        session.maxWidth = next.maxWidth;
+        session.maxHeight = next.maxHeight;
+        writePrefs(session);
+        scan();
+      },
+      onClose: () => {
+        if (createdUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(createdUrl);
+        comparisonHandle = undefined;
+      },
+      t,
+      rootAttr: [MARK, 'comparison'],
+    });
+  };
+
   const renderBadge = (card: Element, file: File) => {
     let badge = card.querySelector<HTMLButtonElement>(`[${MARK}="badge"]`);
     if (!badge) {
@@ -446,15 +492,37 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     badge.style.background = convert ? '#4945ff' : '#eaeaef';
     badge.style.color = convert ? '#fff' : '#32324d';
     setAttr(badge, 'aria-pressed', String(convert));
+
+    let compare = card.querySelector<HTMLButtonElement>(`[${MARK}="compare"]`);
+    if (!compare) {
+      compare = el('button', 'compare', card);
+      compare.type = 'button';
+      compare.style.cssText =
+        'position:absolute;top:4px;left:4px;z-index:2;border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;background:#fff;color:#32324d;cursor:pointer';
+      compare.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const f = cardFiles.get(card);
+        if (!session || !f || session.choices.get(f) !== true) return;
+        openComparison(card, f);
+      });
+    }
+    setText(compare, t('comparison.open'));
+    compare.disabled = !convert;
+    compare.style.opacity = convert ? '1' : '0.5';
+    compare.style.cursor = convert ? 'pointer' : 'not-allowed';
   };
 
-  const removeInjected = () => document.querySelectorAll(`[${MARK}]`).forEach((n) => n.remove());
+  const removeInjected = () => {
+    comparisonHandle?.close();
+    document.querySelectorAll(`[${MARK}]`).forEach((n) => n.remove());
+  };
 
   const scan = () => {
     scheduled = false;
     if (disposed) return;
     try {
-      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+      const dialog = document.querySelector(`[role="dialog"][aria-modal="true"]:not([${MARK}="comparison"])`);
       if (!dialog) {
         if (session) {
           session = undefined;

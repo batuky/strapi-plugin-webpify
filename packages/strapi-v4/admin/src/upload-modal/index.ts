@@ -8,11 +8,29 @@
  */
 import en from '../translations/en.json';
 import tr from '../translations/tr.json';
-import { buildBadge, buildStrip, paintBadge, type MetadataMode, type Strip, type StripView, type Translate } from './ui';
+import {
+  buildPreviewFormData,
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonPreviewResult,
+} from '../components/comparison-dialog';
+import {
+  buildBadge,
+  buildCompareButton,
+  buildStrip,
+  paintBadge,
+  paintCompareButton,
+  type MetadataMode,
+  type Strip,
+  type StripView,
+  type Translate,
+} from './ui';
 
 export interface UploadModalApi {
   /** Resolves with the parsed JSON body (Strapi's `{ data: ... }` envelope). */
   get(path: string): Promise<any>;
+  /** POSTs JSON or FormData to an admin-API path; resolves with the parsed JSON body. */
+  post?(path: string, body: FormData | Record<string, unknown>): Promise<any>;
 }
 
 export interface UploadModalDeps {
@@ -96,7 +114,9 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const doc = win.document;
   const blobFiles = new Map<string, File>();
   let session: Session | null = null;
+  let comparisonHandle: ComparisonDialogHandle | undefined;
   const cleanups: Array<() => void> = [];
+  cleanups.push(() => comparisonHandle?.close());
 
   // --- blob URL -> File, so a card thumbnail identifies its File -------------
   const urlApi = win.URL as any;
@@ -222,11 +242,56 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
     return { view };
   };
 
+  const openComparison = (s: Session, card: HTMLElement, file: File) => {
+    if (!deps.api.post) return;
+    comparisonHandle?.close();
+    const existingSrc = card.querySelector('img')?.getAttribute('src');
+    let createdUrl: string | undefined;
+    const originalUrl = existingSrc || (typeof origCreate === 'function' ? (createdUrl = origCreate.call(urlApi, file)) : '');
+    const post = deps.api.post;
+    comparisonHandle = openComparisonDialog({
+      doc,
+      fileName: file.name,
+      originalUrl,
+      options: {
+        quality: s.quality ?? 80,
+        lossless: s.lossless,
+        metadata: s.metadata,
+        maxWidth: s.maxWidth,
+        maxHeight: s.maxHeight,
+      },
+      renderPreview: async (opts) => {
+        const res = await post('/webpify/preview', buildPreviewFormData(file, opts));
+        return res.data as ComparisonPreviewResult;
+      },
+      onOptionsChange: (next) => {
+        s.quality = next.quality;
+        s.touchedQuality = true;
+        s.lossless = next.lossless;
+        s.touchedLossless = true;
+        s.metadata = next.metadata;
+        s.touchedMetadata = true;
+        s.maxWidth = next.maxWidth;
+        s.touchedMaxWidth = true;
+        s.maxHeight = next.maxHeight;
+        s.touchedMaxHeight = true;
+        writePrefs(s);
+        sync(s);
+      },
+      onClose: () => {
+        if (createdUrl && typeof origRevoke === 'function') origRevoke.call(urlApi, createdUrl);
+        comparisonHandle = undefined;
+      },
+      t,
+    });
+  };
+
   /** Brings strip, badges and counters of the session in line with the current DOM. */
   const sync = (s: Session) => {
     if (s.unavailable) {
+      comparisonHandle?.close();
       s.strip?.el.remove();
-      s.dialog.querySelectorAll("[data-webpify-badge]").forEach((b) => b.remove());
+      s.dialog.querySelectorAll('[data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
       return;
     }
     const cards = cardsOf(s.dialog);
@@ -300,14 +365,25 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
           host.appendChild(badge);
         }
         paintBadge(badge, effective(s, file) !== false, t);
+        let compareBtn = host.querySelector<HTMLButtonElement>('[data-webpify-compare]');
+        if (!compareBtn) {
+          compareBtn = buildCompareButton(doc, () => {
+            if (effective(s, file) !== false) openComparison(s, card, file);
+          });
+          host.appendChild(compareBtn);
+        }
+        paintCompareButton(compareBtn, effective(s, file) !== false, t);
       });
     }
   };
 
   const reconcile = () => {
-    if (session && !session.dialog.isConnected) session = null;
+    if (session && !session.dialog.isConnected) {
+      comparisonHandle?.close();
+      session = null;
+    }
     if (session) return sync(session);
-    for (const dialog of Array.from(doc.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
+    for (const dialog of Array.from(doc.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-webpify-comparison])'))) {
       const files = cardsOf(dialog).map(fileOfCard).filter((f): f is File => !!f && isConvertible(f));
       if (!files.length) continue;
       const s: Session = {

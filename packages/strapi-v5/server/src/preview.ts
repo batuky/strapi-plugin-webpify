@@ -69,9 +69,16 @@ export async function handlePreview(strapi: any, ctx: any): Promise<void> {
     mime = existing.mime;
   }
 
+  const maxWidth = parsed.options.maxWidth === null ? undefined : (parsed.options.maxWidth ?? settings.maxWidth ?? undefined);
+  const maxHeight = parsed.options.maxHeight === null ? undefined : (parsed.options.maxHeight ?? settings.maxHeight ?? undefined);
   const result = await renderPreview(input, {
     mime,
     quality: parsed.options.quality ?? settings.quality,
+    lossless: parsed.options.lossless ?? settings.lossless,
+    metadata: parsed.options.metadata ?? settings.metadata,
+    maxWidth,
+    maxHeight,
+    effort: settings.effort,
     keepIfLarger: parsed.options.keepIfLarger ?? settings.keepIfLarger,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,

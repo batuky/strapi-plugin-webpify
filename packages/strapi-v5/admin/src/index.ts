@@ -1,4 +1,9 @@
 import { PluginIcon } from './components/PluginIcon';
+import {
+  buildPreviewFormData,
+  type ComparisonOptions,
+  type ComparisonPreviewResult,
+} from './components/comparison-dialog';
 import { PERMISSIONS, PLUGIN_ID, getTranslation } from './pluginId';
 import { messagesFor } from './translations';
 import {
@@ -51,6 +56,12 @@ async function loadFolder(id: string): Promise<FolderInfo | null> {
   return res?.data?.data ?? null;
 }
 
+async function renderPreview(file: File, options: ComparisonOptions): Promise<ComparisonPreviewResult> {
+  const { getFetchClient } = await import('@strapi/strapi/admin');
+  const res: any = await getFetchClient().post(`/${PLUGIN_ID}/preview`, buildPreviewFormData(file, options));
+  return res.data.data;
+}
+
 export default {
   register(app: any) {
     registeredComponents = app?.library?.components;
@@ -77,7 +88,7 @@ export default {
       uploadModalHandle = undefined;
       if (hasNewMediaLibrary(app?.library?.components ?? registeredComponents)) return;
       if (typeof document !== 'undefined') {
-        uploadModalHandle = attachUploadModal({ locale: adminLocale(), loadDefaults, loadFolder });
+        uploadModalHandle = attachUploadModal({ locale: adminLocale(), loadDefaults, loadFolder, renderPreview });
       }
     } catch {
       /* the plugin must never break the admin */

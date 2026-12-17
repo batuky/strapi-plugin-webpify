@@ -232,4 +232,24 @@ describe('preview endpoint (v4)', () => {
       .field('quality', '200');
     expect(badQuality.status).toBe(400);
   });
+
+  it('honours lossless, metadata, and maxWidth/maxHeight Conversion options', async () => {
+    const input = await makePng(120, 60);
+    const res = await postPreview()
+      .attach('file', input, { filename: 'resized.png', contentType: 'image/png' })
+      .field('lossless', 'true')
+      .field('metadata', 'keep-icc')
+      .field('maxWidth', '60')
+      .field('maxHeight', '60');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      status: 'converted',
+      mode: 'lossless',
+      quality: null,
+      width: 60,
+      height: 30,
+      skipReason: null,
+    });
+  });
 });

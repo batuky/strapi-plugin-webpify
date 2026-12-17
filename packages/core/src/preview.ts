@@ -1,4 +1,4 @@
-import { convertImage, DEFAULT_QUALITY, type ConvertOptions, type SkipReason } from './convert';
+import { convertImage, DEFAULT_QUALITY, type ConvertOptions, type MetadataMode, type SkipReason } from './convert';
 
 export type PreviewMode = 'lossy' | 'lossless';
 
@@ -34,6 +34,10 @@ export type PreviewResult = PreviewConvertedResult | PreviewSkippedResult;
 export interface ParsedPreviewOptions {
   fileId?: number;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
   keepIfLarger?: boolean;
 }
 
@@ -88,6 +92,31 @@ export function parsePreviewOptions(raw: unknown): ParsePreviewOptionsResult {
     else options.keepIfLarger = k;
   }
 
+  if (rec.lossless !== undefined && rec.lossless !== null && rec.lossless !== '') {
+    const l = parseBoolField(rec.lossless);
+    if (l === null) errors.push('lossless must be a boolean');
+    else options.lossless = l;
+  }
+
+  if (rec.metadata !== undefined && rec.metadata !== null && rec.metadata !== '') {
+    if (rec.metadata === 'strip' || rec.metadata === 'keep-icc') {
+      options.metadata = rec.metadata;
+    } else {
+      errors.push("metadata must be 'strip' or 'keep-icc'");
+    }
+  }
+
+  for (const key of ['maxWidth', 'maxHeight'] as const) {
+    if (rec[key] === undefined) continue;
+    if (rec[key] === null || rec[key] === '' || rec[key] === 'null') {
+      options[key] = null;
+      continue;
+    }
+    const dim = parseIntField(rec[key]);
+    if (dim === null || dim < 1) errors.push(`${key} must be a positive integer`);
+    else options[key] = dim;
+  }
+
   return errors.length ? { ok: false, errors } : { ok: true, options };
 }
 
@@ -99,8 +128,9 @@ export async function renderPreview(
   input: Buffer,
   options: ConvertOptions,
 ): Promise<PreviewResult> {
-  const quality = options.quality ?? DEFAULT_QUALITY;
-  const mode: PreviewMode = 'lossy';
+  const isLossless = options.lossless === true && options.mime.toLowerCase() === 'image/png';
+  const mode: PreviewMode = isLossless ? 'lossless' : 'lossy';
+  const quality = isLossless ? null : (options.quality ?? DEFAULT_QUALITY);
   const result = await convertImage(input, options);
 
   if (result.status === 'skipped') {
