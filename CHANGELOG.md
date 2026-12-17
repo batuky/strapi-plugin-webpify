@@ -2,6 +2,12 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **Separate `plugin::webpify.delete` permission:** Deleting Pair files (`POST /webpify/pairs/delete` in v4 and v5, and `DELETE /webpify/pairs/:id/files/:side` in v5) now requires `plugin::webpify.delete` instead of `plugin::webpify.convert`, and delete actions in the Pairs view are disabled without it. Revert, Re-migrate, and bulk job actions stay under `plugin::webpify.convert`. **Upgrade note:** Existing roles holding only `plugin::webpify.convert` must be granted `plugin::webpify.delete` to keep deleting Pair files.
+
 ## v4 `1.1.2`
 
 ### Changed

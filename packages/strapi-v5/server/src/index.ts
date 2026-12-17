@@ -14,7 +14,7 @@ import {
 import { installUploadHook } from './upload-hook';
 import { countUsages } from './usage';
 
-const ACTIONS = ['read', 'convert', 'settings'] as const;
+const ACTIONS = ['read', 'convert', 'delete', 'settings'] as const;
 
 const requires = (action: (typeof ACTIONS)[number]) => ({
   policies: [{ name: 'admin::hasPermissions', config: { actions: [`plugin::webpify.${action}`] } }],
@@ -169,8 +169,8 @@ export default {
         { method: 'POST', path: '/jobs/:id/resume', handler: 'bulk.resumeJob', config: requires('convert') },
         { method: 'POST', path: '/jobs/:id/cancel', handler: 'bulk.cancelJob', config: requires('convert') },
         { method: 'GET', path: '/pairs', handler: 'pairs.list', config: requires('read') },
-        { method: 'POST', path: '/pairs/delete', handler: 'pairs.deleteSelected', config: requires('convert') },
-        { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('convert') },
+        { method: 'POST', path: '/pairs/delete', handler: 'pairs.deleteSelected', config: requires('delete') },
+        { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('delete') },
         { method: 'POST', path: '/pairs/:id/revert', handler: 'pairs.revert', config: requires('convert') },
         { method: 'POST', path: '/pairs/:id/remigrate', handler: 'pairs.remigrate', config: requires('convert') },
         {

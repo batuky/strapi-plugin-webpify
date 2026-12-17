@@ -16,10 +16,10 @@ describe('settings page API', () => {
   const png = async (name: string) => ({ buffer: await makePng(256, 256), filename: name, contentType: 'image/png' });
   const lastFile = async () => (await app.files()).at(-1)!;
 
-  it('registers the settings permission action', async () => {
+  it('registers the plugin permission actions', async () => {
     const res = await app.admin.get('/admin/permissions');
     const ids = JSON.stringify(res.body);
-    for (const a of ['read', 'convert', 'settings']) expect(ids).toContain(`plugin::webpify.${a}`);
+    for (const a of ['read', 'convert', 'delete', 'settings']) expect(ids).toContain(`plugin::webpify.${a}`);
   });
 
   it('opens with the config values and hides ops limits', async () => {
