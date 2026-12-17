@@ -116,7 +116,10 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   let session: Session | null = null;
   let comparisonHandle: ComparisonDialogHandle | undefined;
   const cleanups: Array<() => void> = [];
-  cleanups.push(() => comparisonHandle?.close());
+  cleanups.push(() => {
+    comparisonHandle?.close();
+    session?.strip?.closePopover();
+  });
 
   // --- blob URL -> File, so a card thumbnail identifies its File -------------
   const urlApi = win.URL as any;
@@ -266,6 +269,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   };
 
   const openComparison = (s: Session, card: HTMLElement, file: File) => {
+    s.strip?.closePopover();
     if (!deps.api.post) return;
     comparisonHandle?.close();
     const existingSrc = card.querySelector('img')?.getAttribute('src');
@@ -313,6 +317,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const sync = (s: Session) => {
     if (s.unavailable) {
       comparisonHandle?.close();
+      s.strip?.closePopover();
       s.strip?.el.remove();
       s.dialog.querySelectorAll('[data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
       return;
@@ -390,6 +395,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         let compareBtn = host.querySelector<HTMLButtonElement>('[data-webpify-compare]');
         if (!compareBtn) {
           compareBtn = buildCompareButton(doc, () => {
+            s.strip?.closePopover();
             if (effective(s, file) !== false) openComparison(s, card, file);
           });
           host.appendChild(compareBtn);
@@ -402,6 +408,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const reconcile = () => {
     if (session && !session.dialog.isConnected) {
       comparisonHandle?.close();
+      session.strip?.closePopover();
       session = null;
     }
     if (session) return sync(session);

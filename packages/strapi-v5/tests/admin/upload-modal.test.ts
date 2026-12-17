@@ -412,6 +412,91 @@ describe('upload modal (v5 legacy)', () => {
     const fd = upload(files);
     expect(infos(fd).map((i) => i.webpify.convert)).toEqual([false, true]);
   });
+
+  it('closes the gear popover on outside pointerdown, Escape, and Compare click, and cleans up scroll/resize listeners', async () => {
+    const renderPreview = vi.fn(async () => ({
+      status: 'converted' as const,
+      image: 'data:image/webp;base64,AAAA',
+      mime: 'image/webp' as const,
+      originalBytes: 4000,
+      outputBytes: 1000,
+      width: 100,
+      height: 100,
+      mode: 'lossy' as const,
+      quality: 80,
+      skipReason: null,
+    }));
+    handle = attachUploadModal({ locale: 'en', loadDefaults: async () => DEFAULTS, renderPreview });
+    await tick();
+
+    await openLegacyModal([png('hero.png')]);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const modalBody = document.getElementById('body')!;
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    const compareBtn = document.querySelector<HTMLButtonElement>('[data-webpify="compare"]')!;
+
+    let rectTop = 100;
+    const rectSpy = vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: rectTop, bottom: rectTop + 30, left: 500, right: 540, width: 40, height: 30, x: 500, y: rectTop, toJSON: () => ({}) }) as DOMRect,
+    );
+
+    // 1. Open -> repositions on modal scroll and window resize; pointerdown inside keeps open, outside closes.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.display).toBe('flex');
+    expect(pop.style.top).toBe('134px');
+
+    rectTop = 160;
+    modalBody.dispatchEvent(new Event('scroll'));
+    expect(pop.style.top).toBe('194px');
+
+    rectTop = 120;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('154px');
+
+    pop.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(false);
+
+    dialog.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
+
+    // Listeners removed on close.
+    rectSpy.mockClear();
+    modalBody.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    // 2. Escape closes popover and stops propagation.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    const parentKeydown = vi.fn();
+    dialog.addEventListener('keydown', parentKeydown);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+    expect(parentKeydown).not.toHaveBeenCalled();
+
+    // 3. Compare click closes popover.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    compareBtn.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    // 4. Disposing while popover is open removes listeners cleanly.
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    rectSpy.mockClear();
+    handle.dispose();
+    handle = undefined;
+    modalBody.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

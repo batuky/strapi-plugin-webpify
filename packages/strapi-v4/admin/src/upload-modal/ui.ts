@@ -49,6 +49,7 @@ export function formatBytes(bytes: number): string {
 export interface Strip {
   el: HTMLElement;
   update(view: StripView): void;
+  closePopover(): void;
 }
 
 export function buildStrip(doc: Document, t: Translate, actions: StripActions): Strip {
@@ -191,24 +192,72 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
     e.stopPropagation();
     actions.toggleAll();
   });
+  const win = doc.defaultView;
+  let listenersAttached = false;
+
+  const positionPopover = () => {
+    const rect = gear.getBoundingClientRect();
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    if (rect.width > 0 && rect.height > 0 && vw > 0 && vh > 0) {
+      pop.style.position = 'fixed';
+      pop.style.right = `${Math.max(8, vw - rect.right)}px`;
+      pop.style.top = `${Math.min(rect.bottom + 4, Math.max(8, vh - 320))}px`;
+      pop.style.marginTop = '0';
+    }
+  };
+
+  const onPointerDown = (e: Event) => {
+    const target = e.target as Node | null;
+    if (target && (pop.contains(target) || gear.contains(target))) return;
+    closePopover();
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closePopover();
+    }
+  };
+
+  const detachListeners = () => {
+    if (!listenersAttached) return;
+    listenersAttached = false;
+    doc.removeEventListener('pointerdown', onPointerDown, true);
+    win?.removeEventListener('keydown', onKeyDown, true);
+    win?.removeEventListener('resize', positionPopover);
+    win?.removeEventListener('scroll', positionPopover, true);
+  };
+
+  const closePopover = () => {
+    if (!pop.hidden) {
+      pop.hidden = true;
+      pop.style.display = 'none';
+      gear.setAttribute('aria-expanded', 'false');
+    }
+    detachListeners();
+  };
+
+  const openPopover = () => {
+    pop.hidden = false;
+    pop.style.display = 'flex';
+    gear.setAttribute('aria-expanded', 'true');
+    positionPopover();
+    if (!listenersAttached) {
+      listenersAttached = true;
+      doc.addEventListener('pointerdown', onPointerDown, true);
+      win?.addEventListener('keydown', onKeyDown, true);
+      win?.addEventListener('resize', positionPopover);
+      win?.addEventListener('scroll', positionPopover, true);
+    }
+  };
+
   gear.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const open = pop.hidden;
-    pop.hidden = !open;
-    pop.style.display = open ? 'flex' : 'none';
-    gear.setAttribute('aria-expanded', String(open));
-    if (open) {
-      const rect = gear.getBoundingClientRect();
-      const vw = doc.defaultView?.innerWidth ?? 0;
-      const vh = doc.defaultView?.innerHeight ?? 0;
-      if (rect.width > 0 && rect.height > 0 && vw > 0 && vh > 0) {
-        pop.style.position = 'fixed';
-        pop.style.right = `${Math.max(8, vw - rect.right)}px`;
-        pop.style.top = `${Math.min(rect.bottom + 4, Math.max(8, vh - 320))}px`;
-        pop.style.marginTop = '0';
-      }
-    }
+    if (pop.hidden) openPopover();
+    else closePopover();
   });
   range.addEventListener('input', () => {
     const value = Number(range.value);
@@ -225,6 +274,7 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
 
   return {
     el,
+    closePopover,
     update(view) {
       const state = view.converting === 0 ? 'off' : view.converting === view.total ? 'on' : 'mixed';
       setAttr(toggle, 'aria-checked', state === 'on' ? 'true' : state === 'off' ? 'false' : 'mixed');

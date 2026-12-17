@@ -160,6 +160,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   let defaults: UploadDefaults | undefined;
   let session: Session | undefined;
   let comparisonHandle: ComparisonDialogHandle | undefined;
+  let closeActivePopover: (() => void) | undefined;
   let captured: File[] = [];
   const blobFiles = new Map<string, File>();
   const cardFiles = new WeakMap<Element, File>();
@@ -272,21 +273,77 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
 
     const gear = el('button', 'gear', strip);
     gear.type = 'button';
+    gear.setAttribute('aria-expanded', 'false');
     gear.style.cssText = 'border:0;background:none;cursor:pointer;font-size:16px';
     gear.textContent = '⚙';
-    gear.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const pop = strip.querySelector<HTMLElement>(`[${MARK}="popover"]`)!;
-      const open = pop.hidden;
-      pop.hidden = !open;
-      pop.style.display = open ? 'flex' : 'none';
-    });
 
     const pop = el('div', 'popover', strip);
     pop.hidden = true;
     pop.style.cssText =
-      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:10;width:280px;padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
+      'position:absolute;right:8px;top:100%;margin-top:4px;z-index:1000;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
+      'padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
+
+    let listenersAttached = false;
+    const positionPopover = () => {
+      const rect = gear.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (rect.width > 0 && rect.height > 0 && vw > 0 && vh > 0) {
+        pop.style.position = 'fixed';
+        pop.style.right = `${Math.max(8, vw - rect.right)}px`;
+        pop.style.top = `${Math.min(rect.bottom + 4, Math.max(8, vh - 320))}px`;
+        pop.style.marginTop = '0';
+      }
+    };
+    const onPointerDown = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && (pop.contains(target) || gear.contains(target))) return;
+      closePopover();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopover();
+      }
+    };
+    const detachListeners = () => {
+      if (!listenersAttached) return;
+      listenersAttached = false;
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', positionPopover);
+      window.removeEventListener('scroll', positionPopover, true);
+    };
+    const closePopover = () => {
+      if (!pop.hidden) {
+        pop.hidden = true;
+        pop.style.display = 'none';
+        gear.setAttribute('aria-expanded', 'false');
+      }
+      detachListeners();
+    };
+    const openPopover = () => {
+      pop.hidden = false;
+      pop.style.display = 'flex';
+      gear.setAttribute('aria-expanded', 'true');
+      positionPopover();
+      if (!listenersAttached) {
+        listenersAttached = true;
+        document.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('keydown', onKeyDown, true);
+        window.addEventListener('resize', positionPopover);
+        window.addEventListener('scroll', positionPopover, true);
+      }
+    };
+    closeActivePopover = closePopover;
+
+    gear.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (pop.hidden) openPopover();
+      else closePopover();
+    });
     const qLabel = el('label', 'quality-label', pop);
     qLabel.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px';
     const quality = el('input', 'quality', qLabel);
@@ -434,6 +491,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   };
 
   const openComparison = (card: Element, file: File) => {
+    closeActivePopover?.();
     if (!session || !options.renderPreview) return;
     comparisonHandle?.close();
     const existingSrc = card.querySelector('img')?.getAttribute('src');
@@ -504,6 +562,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       compare.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        closeActivePopover?.();
         const f = cardFiles.get(card);
         if (!session || !f || session.choices.get(f) !== true) return;
         openComparison(card, f);
@@ -516,6 +575,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   };
 
   const removeInjected = () => {
+    closeActivePopover?.();
+    closeActivePopover = undefined;
     comparisonHandle?.close();
     document.querySelectorAll(`[${MARK}]`).forEach((n) => n.remove());
   };
@@ -540,6 +601,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
       const article = dialog.querySelector('article');
       if (!article || !cards.length || !defaults) {
+        closeActivePopover?.();
+        closeActivePopover = undefined;
         dialog.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove());
         return;
       }
