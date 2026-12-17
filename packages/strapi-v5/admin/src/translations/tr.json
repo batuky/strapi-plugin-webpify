@@ -6,6 +6,8 @@
   "settings.convertOnUpload.hint": "Yükleyen kişi dosya başına seçim yapmadığında geçerlidir.",
   "settings.quality": "Kalite",
   "settings.quality.hint": "1 ile 100 arası. Yüksek değer daha fazla ayrıntı korur ve dosyayı büyütür.",
+  "settings.lossless": "PNG için kayıpsız",
+  "settings.lossless.hint": "Yalnızca PNG orijinaller için geçerlidir; JPEG görseller kayıplı kalır. Açıkken PNG dosyaları için kalite ayarı yok sayılır.",
   "settings.excludedFolders": "Hariç tutulan klasörler",
   "settings.excludedFolders.hint": "Virgülle ayrılmış klasör adları veya id'leri. Bu klasörlere (ve alt klasörlerine) yapılan yüklemeler dönüştürülmez.",
   "settings.keepIfLarger": "WebP daha büyük olsa da koru",

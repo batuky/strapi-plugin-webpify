@@ -1,12 +1,16 @@
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
+  /** Encode PNG Originals losslessly (ignores quality). JPEG Originals stay lossy. */
+  lossless: boolean;
   /** Folder names or ids. A folder is excluded when it, or any ancestor, matches. */
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
   /** Optional maximum output dimensions in pixels (null = unset). */
   maxWidth: number | null;
   maxHeight: number | null;
+  /** WebP encoder compression effort (0-6, default 4). Config only. */
+  effort: number;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Bulk conversion: parallel files and pause between files (ms). Config only. */
@@ -25,10 +29,12 @@ export interface WebpifySettings {
 export const DEFAULT_SETTINGS: WebpifySettings = {
   convertOnUpload: true,
   quality: 80,
+  lossless: false,
   excludedFolders: [],
   keepIfLarger: false,
   maxWidth: null,
   maxHeight: null,
+  effort: 4,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -45,6 +51,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 export const STORE_KEYS = [
   'convertOnUpload',
   'quality',
+  'lossless',
   'excludedFolders',
   'keepIfLarger',
   'maxWidth',
@@ -64,6 +71,7 @@ const nullablePositiveInt = (v: unknown) =>
 type Rule = [(v: unknown) => boolean, string];
 const RULES: Record<string, Rule> = {
   convertOnUpload: [isBool, 'must be a boolean'],
+  lossless: [isBool, 'must be a boolean'],
   keepIfLarger: [isBool, 'must be a boolean'],
   quality: [
     (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100,
@@ -79,6 +87,7 @@ const RULES: Record<string, Rule> = {
 const ratio = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
 
 const CONFIG_ONLY_RULES: Record<string, Rule> = {
+  effort: [(v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 6, 'must be an integer between 0 and 6'],
   maxSyncMB: [positive, 'must be a positive number'],
   maxSyncMegapixels: [positive, 'must be a positive number'],
   concurrency: [(v) => Number.isInteger(v) && (v as number) >= 1, 'must be a positive integer'],

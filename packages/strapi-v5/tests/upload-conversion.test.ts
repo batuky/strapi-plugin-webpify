@@ -81,4 +81,32 @@ describe('upload-time conversion (defaults)', () => {
       await app.admin.delete('/webpify/settings');
     }
   });
+
+  it('encodes PNG uploads losslessly when lossless is on while leaving JPEG uploads lossy', async () => {
+    const saved = await app.admin.put('/webpify/settings', { lossless: true, keepIfLarger: true });
+    expect(saved.status).toBe(200);
+    try {
+      const pngRes = await app.admin.upload({
+        buffer: await makePng(128, 128),
+        filename: 'lossless-upload.png',
+        contentType: 'image/png',
+      });
+      expect(pngRes.status, JSON.stringify(pngRes.body)).toBeLessThan(300);
+      const pngFile = (await app.files()).find((f) => f.name === 'lossless-upload.webp')!;
+      expect(pngFile).toBeDefined();
+      expect(app.readUpload(pngFile.url).includes(Buffer.from('VP8L'))).toBe(true);
+
+      const jpgRes = await app.admin.upload({
+        buffer: await makeJpeg(128, 128),
+        filename: 'lossy-jpeg.jpg',
+        contentType: 'image/jpeg',
+      });
+      expect(jpgRes.status, JSON.stringify(jpgRes.body)).toBeLessThan(300);
+      const jpgFile = (await app.files()).find((f) => f.name === 'lossy-jpeg.webp')!;
+      expect(jpgFile).toBeDefined();
+      expect(app.readUpload(jpgFile.url).includes(Buffer.from('VP8L'))).toBe(false);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
 });

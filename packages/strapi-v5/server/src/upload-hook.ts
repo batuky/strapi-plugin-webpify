@@ -19,6 +19,13 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
+/** Temp paths already converted by webpify (e.g. bulk copies) so Strapi's optimize does not re-encode them. */
+const preconvertedPaths = new Set<string>();
+export function markPreconverted(filepath: string): () => void {
+  preconvertedPaths.add(filepath);
+  return () => preconvertedPaths.delete(filepath);
+}
+
 async function isFolderExcluded(strapi: any, file: any, excluded: Array<string | number>) {
   if (!excluded.length || !file.folderPath) return false;
   const ids = String(file.folderPath).split('/').filter(Boolean).map(Number);
@@ -105,6 +112,7 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
   const originalOptimize = originalOf(imageService, 'optimize', ORIG_OPTIMIZE);
   imageService.optimize = async function (this: unknown, file: any) {
     const key = filepathOf(file) as string;
+    if (key && preconvertedPaths.has(key)) return file;
     const keep = (reason: string, level: 'info' | 'debug' = 'info') => {
       outcomes.set(key, { status: 'kept', reason });
       strapi.log[level](`[webpify] ${file.name} kept in its own format (${reason})`);
@@ -125,6 +133,8 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
+      lossless: settings.lossless,
+      effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
       maxWidth: settings.maxWidth ?? undefined,
       maxHeight: settings.maxHeight ?? undefined,

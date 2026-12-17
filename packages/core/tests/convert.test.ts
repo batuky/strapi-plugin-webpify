@@ -270,4 +270,83 @@ describe('convertImage (seam 3: converter decisions)', () => {
       expect(resized.height).toBe(64);
     });
   });
+
+  describe('PNG lossless and compression effort', () => {
+    it('encodes PNG losslessly when lossless is true and ignores quality', async () => {
+      const input = await png(64, 64, false);
+      const inRaw = await sharp(input).raw().toBuffer();
+
+      const lowQ = await convertImage(input, { mime: 'image/png', lossless: true, quality: 10, keepIfLarger: true });
+      const highQ = await convertImage(input, { mime: 'image/png', lossless: true, quality: 95, keepIfLarger: true });
+
+      expect(lowQ.status).toBe('converted');
+      expect(highQ.status).toBe('converted');
+      if (lowQ.status !== 'converted' || highQ.status !== 'converted') return;
+
+      // Lossless WebP uses VP8L bitstream and reproduces input pixels bit-for-bit.
+      expect(lowQ.buffer.includes(Buffer.from('VP8L'))).toBe(true);
+      const outRaw = await sharp(lowQ.buffer).raw().toBuffer();
+      expect(outRaw.equals(inRaw)).toBe(true);
+      // Quality is ignored for lossless PNG.
+      expect(lowQ.buffer.equals(highQ.buffer)).toBe(true);
+    });
+
+    it('keeps JPEG lossy with quality even when lossless is true', async () => {
+      const input = await jpeg(64, 64);
+
+      const withLossless = await convertImage(input, { mime: 'image/jpeg', lossless: true, quality: 30 });
+      const withoutLossless = await convertImage(input, { mime: 'image/jpeg', lossless: false, quality: 30 });
+      const highQ = await convertImage(input, { mime: 'image/jpeg', lossless: true, quality: 95, keepIfLarger: true });
+
+      expect(withLossless.status).toBe('converted');
+      expect(withoutLossless.status).toBe('converted');
+      expect(highQ.status).toBe('converted');
+      if (withLossless.status !== 'converted' || withoutLossless.status !== 'converted' || highQ.status !== 'converted')
+        return;
+
+      expect(withLossless.buffer.includes(Buffer.from('VP8L'))).toBe(false);
+      expect(withLossless.buffer.equals(withoutLossless.buffer)).toBe(true);
+      expect(withLossless.bytes).toBeLessThan(highQ.bytes);
+    });
+
+    it('passes effort to the WebP encoder', async () => {
+      const input = await png(128, 128);
+
+      const fast = await convertImage(input, { mime: 'image/png', effort: 0, keepIfLarger: true });
+      const dflt = await convertImage(input, { mime: 'image/png', keepIfLarger: true });
+      const explicit4 = await convertImage(input, { mime: 'image/png', effort: 4, keepIfLarger: true });
+      const max = await convertImage(input, { mime: 'image/png', effort: 6, keepIfLarger: true });
+
+      expect(fast.status).toBe('converted');
+      expect(dflt.status).toBe('converted');
+      expect(explicit4.status).toBe('converted');
+      expect(max.status).toBe('converted');
+      if (
+        fast.status !== 'converted' ||
+        dflt.status !== 'converted' ||
+        explicit4.status !== 'converted' ||
+        max.status !== 'converted'
+      )
+        return;
+
+      expect(fast.buffer.equals(max.buffer)).toBe(false);
+      expect(explicit4.buffer.equals(dflt.buffer)).toBe(true);
+    });
+
+    it('produces identical output when lossless and effort are absent', async () => {
+      const input = await png(64, 64);
+      const baseline = await convertImage(input, { mime: 'image/png', keepIfLarger: true });
+      const withUndefined = await convertImage(input, {
+        mime: 'image/png',
+        lossless: undefined,
+        effort: undefined,
+        keepIfLarger: true,
+      });
+
+      expect(baseline.status).toBe('converted');
+      expect(withUndefined.status).toBe('converted');
+      if (baseline.status !== 'converted' || withUndefined.status !== 'converted') return;
+      expect(withUndefined.buffer.equals(baseline.buffer)).toBe(true);
+    });
+  });
 });

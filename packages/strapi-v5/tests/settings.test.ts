@@ -28,6 +28,7 @@ describe('settings page API', () => {
     expect(res.body.data.settings).toEqual({
       convertOnUpload: true,
       quality: 60,
+      lossless: false,
       excludedFolders: [],
       keepIfLarger: false,
       maxWidth: null,
@@ -35,7 +36,7 @@ describe('settings page API', () => {
     });
     expect(res.body.data.defaults.quality).toBe(60);
     expect(res.body.data.overridden).toEqual([]);
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|heapPause|concurrency|delayBetween/);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|heapPause|concurrency|delayBetween|effort/);
   });
 
   it('role without the settings permission gets 403', async () => {
@@ -99,6 +100,8 @@ describe('settings page API', () => {
       { quality: 101 },
       { quality: 'high' },
       { convertOnUpload: 'yes' },
+      { lossless: 'yes' },
+      { lossless: 1 },
       { excludedFolders: 'a' },
       { keepIfLarger: 1 },
       { maxWidth: 0 },
@@ -109,6 +112,7 @@ describe('settings page API', () => {
       { maxHeight: -1 },
       { maxHeight: 50.25 },
       { maxHeight: true },
+      { effort: 4 },
       { maxSyncMB: 1 },
       { heapPauseRatio: 0.8 },
       { lockTtlMs: 5000 },
@@ -134,6 +138,18 @@ describe('settings page API', () => {
     expect(reset.body.data.overridden).toEqual([]);
   });
 
+  it('stores and resets lossless', async () => {
+    const saved = await app.admin.put(URL_, { lossless: true });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.lossless).toBe(true);
+    expect(saved.body.data.overridden).toContain('lossless');
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings.lossless).toBe(false);
+    expect(reset.body.data.overridden).toEqual([]);
+  });
+
   it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
     expect(app.strapi.server.httpServer.listening).toBe(true);
     const responses = await Promise.all([
@@ -147,6 +163,10 @@ describe('settings page API', () => {
 describe('config validation', () => {
   it('refuses to boot with an invalid webpify config', async () => {
     await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
+    await expect(bootApp({ webpify: { lossless: 'yes' } })).rejects.toThrow(/lossless/i);
+    await expect(bootApp({ webpify: { effort: -1 } })).rejects.toThrow(/effort/i);
+    await expect(bootApp({ webpify: { effort: 7 } })).rejects.toThrow(/effort/i);
+    await expect(bootApp({ webpify: { effort: 2.5 } })).rejects.toThrow(/effort/i);
     await expect(bootApp({ webpify: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/i);
     await expect(bootApp({ webpify: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/i);
     await expect(bootApp({ webpify: { heapPauseRatio: 0.5, heapResumeRatio: 0.6 } })).rejects.toThrow(/heapResumeRatio/i);

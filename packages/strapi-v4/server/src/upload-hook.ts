@@ -28,6 +28,13 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
+/** Temp paths already converted by webpify (e.g. bulk copies) so Strapi's optimize does not re-encode them. */
+const preconvertedPaths = new Set<string>();
+export function markPreconverted(filepath: string): () => void {
+  preconvertedPaths.add(filepath);
+  return () => preconvertedPaths.delete(filepath);
+}
+
 export interface UploadOutcome {
   converted: boolean;
   reason?: string;
@@ -104,6 +111,7 @@ export function installUploadHook(strapi: any): void {
   const originalOptimize = imageManipulation.optimize;
   imageManipulation.optimize = async function (this: unknown, file: UploadFile) {
     const key = filepathOf(file);
+    if (key && preconvertedPaths.has(key)) return file;
     const keepOriginal = (reason: string, log = true) => {
       if (key) outcomes.set(key, { converted: false, reason });
       if (log) strapi.log.info(`[webpify] ${file.name} kept in its own format (reason: ${reason})`);
@@ -126,6 +134,8 @@ export function installUploadHook(strapi: any): void {
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(choice?.quality) ?? settings.quality,
+      lossless: settings.lossless,
+      effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
       maxWidth: settings.maxWidth ?? undefined,
       maxHeight: settings.maxHeight ?? undefined,

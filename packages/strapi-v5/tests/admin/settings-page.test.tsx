@@ -14,6 +14,7 @@ const view = {
   settings: {
     convertOnUpload: true,
     quality: 60,
+    lossless: false,
     excludedFolders: ['Logos'],
     keepIfLarger: false,
     maxWidth: null as number | null,
@@ -22,6 +23,7 @@ const view = {
   defaults: {
     convertOnUpload: true,
     quality: 60,
+    lossless: false,
     excludedFolders: ['Logos'],
     keepIfLarger: false,
     maxWidth: null as number | null,
@@ -50,7 +52,7 @@ describe('settings form', () => {
     renderForm();
     expect((screen.getByLabelText(/quality/i) as HTMLInputElement).value).toBe('60');
     expect((screen.getByLabelText(/excluded folders/i) as HTMLInputElement).value).toBe('Logos');
-    expect(document.body.textContent).not.toMatch(/maxSync|heap|concurrency|delay/i);
+    expect(document.body.textContent).not.toMatch(/maxSync|heap|concurrency|delay|effort/i);
   });
 
   it('saves only what the user edited', async () => {
@@ -103,6 +105,19 @@ describe('settings form', () => {
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0]![0]).toMatchObject({ maxWidth: null, maxHeight: 1080 });
+  });
+
+  it('toggles lossless for PNG and hints that quality is ignored for PNG while on', async () => {
+    const { onSave } = renderForm();
+    const toggle = screen.getByLabelText(/lossless/i) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(document.body.textContent).toMatch(/png.*only/i);
+    expect(document.body.textContent).toMatch(/quality.*ignored/i);
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]![0]).toMatchObject({ lossless: true });
   });
 });
 

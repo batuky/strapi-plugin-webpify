@@ -6,6 +6,8 @@
   "settings.convertOnUpload.hint": "Applies when the uploader does not choose per file.",
   "settings.quality": "Quality",
   "settings.quality.hint": "1 to 100. Higher keeps more detail and makes larger files.",
+  "settings.lossless": "Lossless for PNG",
+  "settings.lossless.hint": "Applies to PNG originals only; JPEG images stay lossy. Quality is ignored for PNG files while this is on.",
   "settings.excludedFolders": "Excluded folders",
   "settings.excludedFolders.hint": "Comma-separated folder names or ids. Uploads into these folders (and their subfolders) are not converted.",
   "settings.keepIfLarger": "Keep the WebP even if it is larger",

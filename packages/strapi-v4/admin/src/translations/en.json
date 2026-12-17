@@ -12,6 +12,8 @@
   "settings.convertOnUpload.hint": "PNG and JPEG uploads are converted automatically unless you opt out per upload.",
   "settings.quality.label": "Quality",
   "settings.quality.hint": "1 to 100. Higher keeps more detail and makes larger files.",
+  "settings.lossless.label": "Lossless for PNG",
+  "settings.lossless.hint": "Applies to PNG originals only; JPEG images stay lossy. Quality is ignored for PNG files while this is on.",
   "settings.excludedFolders.label": "Excluded folders",
   "settings.excludedFolders.hint": "Comma-separated folder names or ids. Subfolders are excluded too.",
   "settings.keepIfLarger.label": "Keep the converted file even if it is larger",

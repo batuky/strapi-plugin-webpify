@@ -382,4 +382,25 @@ describe('bulk conversion job', () => {
       await app.admin.delete('/webpify/settings');
     }
   });
+
+  it('honours lossless for PNG Originals in bulk conversion and keeps JPEG lossy', async () => {
+    const origPng = await upload('lossless-bulk.png', await makePng(128, 128), 'image/png');
+    const origJpg = await upload('lossy-bulk.jpg', await makeJpeg(128, 128), 'image/jpeg');
+    const saved = await app.admin.put('/webpify/settings', { lossless: true, keepIfLarger: true });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [origPng.id, origJpg.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+
+      const pngCopy = (await webpOf(origPng))!;
+      expect(pngCopy).toBeTruthy();
+      expect(app.readUpload(pngCopy.url).includes(Buffer.from('VP8L'))).toBe(true);
+
+      const jpgCopy = (await webpOf(origJpg))!;
+      expect(jpgCopy).toBeTruthy();
+      expect(app.readUpload(jpgCopy.url).includes(Buffer.from('VP8L'))).toBe(false);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
 });

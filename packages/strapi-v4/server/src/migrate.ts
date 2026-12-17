@@ -6,6 +6,7 @@ import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { rewriteTextUsages } from './text-urls';
+import { markPreconverted } from './upload-hook';
 import { moveUsages, resolveEntries, type Entry } from './usage';
 
 export type Direction = 'forward' | 'revert';
@@ -58,6 +59,8 @@ export async function migrateFile(
   const result = await convertImage(await readOriginal(strapi, original), {
     mime: original.mime,
     quality: settings.quality,
+    lossless: settings.lossless,
+    effort: settings.effort,
     keepIfLarger: settings.keepIfLarger,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
@@ -73,17 +76,22 @@ export async function migrateFile(
   try {
     const tmpFile = path.join(tmpDir, name.replace(/[\\/]/g, '_'));
     await fs.promises.writeFile(tmpFile, result.buffer);
-    [copy] = await uploadService.upload({
-      data: {
-        fileInfo: {
-          name,
-          alternativeText: original.alternativeText,
-          caption: original.caption,
-          folder: original.folder?.id ?? null,
+    const unmark = markPreconverted(tmpFile);
+    try {
+      [copy] = await uploadService.upload({
+        data: {
+          fileInfo: {
+            name,
+            alternativeText: original.alternativeText,
+            caption: original.caption,
+            folder: original.folder?.id ?? null,
+          },
         },
-      },
-      files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
-    });
+        files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
+      });
+    } finally {
+      unmark();
+    }
     const extra: Record<string, unknown> = {};
     if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
     if (original.locale !== undefined && original.locale !== null) extra.locale = original.locale;
