@@ -251,7 +251,8 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   const buildStrip = (): HTMLElement => {
     const strip = el('div', 'strip');
     strip.style.cssText =
-      'display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding:8px 12px;border:1px solid #d9d8ff;border-radius:4px;background:#f0f0ff;font-size:14px;position:relative';
+      'display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;box-sizing:border-box;grid-column:1 / -1;' +
+      'margin-bottom:16px;padding:8px 12px;border:1px solid #d9d8ff;border-radius:4px;background:#f0f0ff;font-size:14px;position:relative';
     const label = el('span', 'label', strip);
     label.style.cssText = 'font-size:11px;font-weight:700;letter-spacing:.04em';
     label.textContent = 'WEBPIFY';
@@ -585,8 +586,10 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     scheduled = false;
     if (disposed) return;
     try {
-      const dialog = document.querySelector(`[role="dialog"][aria-modal="true"]:not([${MARK}="comparison"])`);
-      if (!dialog) {
+      const dialogs = Array.from(
+        document.querySelectorAll<HTMLElement>(`[role="dialog"]:not([${MARK}="comparison"]):not([data-state="closed"])`),
+      );
+      if (!dialogs.length) {
         if (session) {
           session = undefined;
           captured = [];
@@ -595,17 +598,23 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         removeInjected();
         return;
       }
-      const directCards = Array.from(dialog.querySelectorAll<HTMLElement>('article[role="button"]'));
-      const cards = directCards.length
-        ? directCards
-        : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
-      const article = dialog.querySelector('article');
-      if (!article || !cards.length || !defaults) {
+      const cardsOf = (dlg: Element) => {
+        const direct = Array.from(dlg.querySelectorAll<HTMLElement>('article[role="button"]'));
+        return {
+          direct,
+          cards: direct.length ? direct : Array.from(dlg.querySelectorAll<HTMLElement>('article [role="button"]')),
+        };
+      };
+      const match = dialogs.map((d) => ({ dialog: d, ...cardsOf(d) })).find((m) => m.cards.length > 0);
+      if (!match || !defaults) {
         closeActivePopover?.();
         closeActivePopover = undefined;
-        dialog.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove());
+        dialogs.forEach((d) => d.querySelectorAll(`[${MARK}="strip"]`).forEach((n) => n.remove()));
         return;
       }
+      const { dialog, direct: directCards, cards } = match;
+      const article = dialog.querySelector('article');
+      if (!article) return;
       if (!session) {
         const prefs = readPrefs();
         const folderId = folderIdFromUrl();
@@ -650,12 +659,13 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       if (!strip) {
         strip = buildStrip();
         if (directCards.length) {
-          let anchor: HTMLElement = directCards[0]!;
+          let anchor: HTMLElement | null = directCards[0]!.parentElement;
           while (
+            anchor &&
             anchor.parentElement &&
             anchor.parentElement !== dialog &&
             anchor.parentElement.tagName !== 'FORM' &&
-            !directCards.every((c) => anchor.contains(c))
+            !directCards.every((c) => anchor!.contains(c))
           ) {
             anchor = anchor.parentElement;
           }
@@ -669,6 +679,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
             );
           };
           while (
+            anchor &&
             anchor.parentElement &&
             anchor.parentElement !== dialog &&
             anchor.parentElement.tagName !== 'FORM' &&
@@ -682,7 +693,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
             }
             anchor = parent;
           }
-          if (!strip.isConnected) anchor.parentElement?.insertBefore(strip, anchor);
+          if (!strip.isConnected && anchor) anchor.parentElement?.insertBefore(strip, anchor);
         } else {
           article.parentElement?.insertBefore(strip, article);
         }

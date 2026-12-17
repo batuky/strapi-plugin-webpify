@@ -497,6 +497,76 @@ describe('upload modal (v5 legacy)', () => {
     window.dispatchEvent(new Event('resize'));
     expect(rectSpy).not.toHaveBeenCalled();
   });
+
+  it('attaches on Strapi 5.67.0 Radix dialog ([role="dialog"][data-state="open"] without aria-modal) for 1 or more cards, places strip above grid, and keeps popover hidden until toggled', async () => {
+    const openRadixModal = async (files: File[]) => {
+      document.body.innerHTML = `
+        <div role="dialog" data-state="closed"><div data-closed-placeholder></div></div>
+        <div role="dialog" data-state="open">
+          <form>
+            <div><h2>Add new assets</h2></div>
+            <div data-body>
+              <input type="file" multiple />
+              <div data-header-row><p>${files.length} assets ready to upload</p></div>
+              <div data-keyboard-nav>
+                <div data-grid style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px"></div>
+              </div>
+            </div>
+            <div><button type="submit">Upload</button></div>
+          </form>
+        </div>`;
+      const input = document.querySelector<HTMLInputElement>('[data-state="open"] input[type="file"]')!;
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const urls = files.map((f) => URL.createObjectURL(f));
+      const grid = document.querySelector('[data-grid]')!;
+      grid.innerHTML = files
+        .map(
+          (f, i) =>
+            `<div data-grid-item><article role="button" tabindex="-1"><div><img src="${urls[i]}" alt=""></div><div><h2><span>${f.name}</span></h2></div></article></div>`,
+        )
+        .join('');
+      await tick();
+    };
+
+    await attach();
+
+    // 1-card case on 5.67.0 Radix dialog
+    const single = [png('only.png', 4000)];
+    await openRadixModal(single);
+    expect(strip()).not.toBeNull();
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+    expect(strip().parentElement).toBe(document.querySelector('[data-body]'));
+    expect(badges()).toHaveLength(1);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(1);
+
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.display).toBe('flex');
+    gear.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+
+    // Multi-card case on 5.67.0 Radix dialog
+    const multi = [png('big.png', 4000), jpg('p3.jpg')];
+    await openRadixModal(multi);
+    expect(strip()).not.toBeNull();
+    expect(strip().closest('[data-grid-item]')).toBeNull();
+    expect(strip().closest('[data-grid]')).toBeNull();
+    expect(strip().parentElement).toBe(document.querySelector('[data-body]'));
+    expect(badges()).toHaveLength(2);
+    expect(document.querySelectorAll('[data-webpify="compare"]')).toHaveLength(2);
+
+    badges()[1]!.click();
+    const fd = upload(multi);
+    expect(infos(fd).map((i) => i.webpify.convert)).toEqual([true, false]);
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });
