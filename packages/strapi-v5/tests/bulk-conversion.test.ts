@@ -186,22 +186,62 @@ describe('bulk conversion job', () => {
     expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
   });
 
-  it('does not enforce sync upload thresholds (maxSyncMB / maxSyncMegapixels) during bulk conversion and sanitizes filenames', async () => {
-    const big = await upload('sync-over-limit.png', await makePng(256, 256), 'image/png');
+  it('sanitizes path traversal filenames during bulk conversion', async () => {
+    const file = await upload('traversal-source.png', await makePng(256, 256), 'image/png');
     await app.strapi.db.query('plugin::upload.file').update({
-      where: { id: big.id },
+      where: { id: file.id },
       data: { name: '../../traversal.png' },
     });
+    const job = await runJob({ fileIds: [file.id] });
+    expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+    expect(await webpOf(file)).not.toBeNull();
+  });
+
+  it('skips Originals exceeding maxSyncMB with reason threshold while converting others in the same job', async () => {
+    const over = await upload('over-mb.png', await makePng(256, 256), 'image/png');
+    const ok = await upload('under-mb.png', await makePng(64, 64), 'image/png');
+    const overBytes = app.readUpload(over.url).length;
+    const okBytes = app.readUpload(ok.url).length;
+    expect(overBytes).toBeGreaterThan(okBytes);
+    const filesBefore = (await app.files()).length;
+
     const prevMB = app.strapi.config.get('plugin::webpify.maxSyncMB');
-    const prevMP = app.strapi.config.get('plugin::webpify.maxSyncMegapixels');
-    app.strapi.config.set('plugin::webpify.maxSyncMB', 0.0001);
-    app.strapi.config.set('plugin::webpify.maxSyncMegapixels', 0.0001);
+    app.strapi.config.set('plugin::webpify.maxSyncMB', (okBytes + overBytes) / 2 / (1024 * 1024));
     try {
-      const job = await runJob({ fileIds: [big.id] });
-      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
-      expect(await webpOf(big)).not.toBeNull();
+      const job = await runJob({ fileIds: [over.id, ok.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'threshold',
+      });
+      expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+      expect(await webpOf(over)).toBeNull();
+      expect(await webpOf(ok)).not.toBeNull();
+      expect((await app.files()).length).toBe(filesBefore + 1);
     } finally {
       app.strapi.config.set('plugin::webpify.maxSyncMB', prevMB);
+    }
+  });
+
+  it('skips Originals exceeding maxSyncMegapixels with reason threshold while converting others in the same job', async () => {
+    const over = await upload('over-mp.png', await makePng(300, 300), 'image/png');
+    const ok = await upload('under-mp.png', await makePng(64, 64), 'image/png');
+    const filesBefore = (await app.files()).length;
+
+    const prevMP = app.strapi.config.get('plugin::webpify.maxSyncMegapixels');
+    app.strapi.config.set('plugin::webpify.maxSyncMegapixels', 0.05);
+    try {
+      const job = await runJob({ fileIds: [over.id, ok.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'threshold',
+      });
+      expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+      expect(await webpOf(over)).toBeNull();
+      expect(await webpOf(ok)).not.toBeNull();
+      expect((await app.files()).length).toBe(filesBefore + 1);
+    } finally {
       app.strapi.config.set('plugin::webpify.maxSyncMegapixels', prevMP);
     }
   });
