@@ -649,6 +649,86 @@ describe('upload modal (v5 legacy)', () => {
       document.body.style.pointerEvents = '';
     }
   });
+
+  it('never overlaps the gear button across all three placement cases (fits below, fits above, constrained on larger side with max-height)', async () => {
+    await attach();
+    document.body.innerHTML = `
+      <div role="dialog" data-state="open" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);overflow:hidden">
+        <form>
+          <div data-body>
+            <input type="file" multiple />
+            <div data-header-row><p>1 asset ready to upload</p></div>
+            <div data-grid style="display:grid"></div>
+          </div>
+        </form>
+      </div>`;
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const files = [png('hero.png', 4000)];
+    const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = URL.createObjectURL(files[0]!);
+    dialog.querySelector('[data-grid]')!.innerHTML = `<div data-grid-item><article role="button"><div><img src="${url}"></div><h2>hero.png</h2></article></div>`;
+    await tick();
+
+    const pop = document.querySelector<HTMLElement>('[data-webpify="popover"]')!;
+    const gear = document.querySelector<HTMLButtonElement>('[data-webpify="gear"]')!;
+    const POP_H = 348;
+
+    let dlgRect = { left: 300, top: 200, right: 1100, bottom: 800, width: 800, height: 600, x: 300, y: 200, toJSON: () => ({}) } as DOMRect;
+    let gRect = { left: 1030, top: 300, right: 1060, bottom: 324, width: 30, height: 24, x: 1030, y: 300, toJSON: () => ({}) } as DOMRect;
+    vi.spyOn(dialog, 'getBoundingClientRect').mockImplementation(() => dlgRect);
+    vi.spyOn(gear, 'getBoundingClientRect').mockImplementation(() => gRect);
+
+    const assertNoOverlap = () => {
+      const popTop = parseFloat(pop.style.top);
+      const popMaxH = parseFloat(pop.style.maxHeight);
+      const renderedH = Math.min(POP_H, popMaxH);
+      const popBottom = popTop + renderedH;
+      const relGearTop = gRect.top - dlgRect.top;
+      const relGearBottom = gRect.bottom - dlgRect.top;
+      // Popover must stay inside [8, dialogHeight - 8] and strictly above OR strictly below gear
+      expect(popTop).toBeGreaterThanOrEqual(8);
+      expect(popBottom).toBeLessThanOrEqual(dlgRect.height - 8);
+      const strictlyBelow = popTop >= relGearBottom;
+      const strictlyAbove = popBottom <= relGearTop;
+      expect(strictlyBelow || strictlyAbove).toBe(true);
+    };
+
+    // Case 1: fits below (600px dialog, gear at rel y 100..124 -> 464px below >= 348px)
+    gear.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.style.top).toBe('128px');
+    assertNoOverlap();
+
+    // Case 2: fits above (600px dialog, gear at rel y 500..524 -> 64px below, 488px above >= 348px)
+    gRect = { left: 1030, top: 700, right: 1060, bottom: 724, width: 30, height: 24, x: 1030, y: 700, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('148px'); // 500 - 4 - 348
+    assertNoOverlap();
+
+    // Case 3a: neither fits, more room below (508px dialog matching real 5.67.0, gear at rel y 173..197 -> 299px below, 161px above)
+    dlgRect = { left: 335, top: 300, right: 1165, bottom: 808, width: 830, height: 508, x: 335, y: 300, toJSON: () => ({}) } as DOMRect;
+    gRect = { left: 699, top: 473, right: 713, bottom: 497, width: 14, height: 24, x: 699, y: 473, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('201px'); // 197 + 4 (NOT shifted upward over gear!)
+    expect(pop.style.maxHeight).toBe('299px'); // 508 - 197 - 8 - 4
+    expect(pop.style.overflowY).toBe('auto');
+    assertNoOverlap();
+
+    // Case 3b: neither fits, more room above (508px dialog, gear at rel y 320..344 -> 152px below, 308px above)
+    gRect = { left: 699, top: 620, right: 713, bottom: 644, width: 14, height: 24, x: 699, y: 620, toJSON: () => ({}) } as DOMRect;
+    window.dispatchEvent(new Event('resize'));
+    expect(pop.style.top).toBe('8px');
+    expect(pop.style.maxHeight).toBe('308px'); // 320 - 8 - 4
+    expect(pop.style.overflowY).toBe('auto');
+    assertNoOverlap();
+
+    // Clicking gear again closes the popover cleanly
+    gear.click();
+    expect(pop.hidden).toBe(true);
+    expect(pop.style.display).toBe('none');
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

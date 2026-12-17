@@ -283,7 +283,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     const pop = el('div', 'popover', dialog);
     pop.hidden = true;
     pop.style.cssText =
-      'position:fixed;right:8px;top:0;z-index:10000;pointer-events:auto;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
+      'position:fixed;right:8px;top:0;z-index:10000;pointer-events:auto;box-sizing:border-box;width:280px;max-height:calc(100vh - 24px);overflow-y:auto;' +
       'padding:12px;background:#fff;border:1px solid #dcdce4;border-radius:4px;box-shadow:0 2px 8px rgba(33,33,52,.15);display:none;flex-direction:column;gap:10px';
     pop.addEventListener('keydown', (e) => e.stopPropagation());
     activePopover = pop;
@@ -305,22 +305,29 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       const originY = hasDialogBox ? dialogRect.top : 0;
 
       const popW = pop.offsetWidth || 280;
-      const popH = pop.offsetHeight || 348;
-      const maxH = Math.max(120, containerH - margin * 2);
-      const effectiveH = Math.min(popH, maxH);
+      const popH = Math.max(pop.scrollHeight, pop.offsetHeight) || 348;
 
       const gearTop = gearRect.top - originY;
       const gearBottom = gearRect.bottom - originY;
       const gearRight = gearRect.right - originX;
 
-      const spaceBelow = containerH - gearBottom - margin - gap;
-      const spaceAbove = gearTop - margin - gap;
+      const spaceBelow = Math.max(0, containerH - gearBottom - margin - gap);
+      const spaceAbove = Math.max(0, gearTop - margin - gap);
 
       let top: number;
-      if (spaceBelow >= effectiveH || spaceBelow >= spaceAbove) {
-        top = Math.min(gearBottom + gap, Math.max(margin, containerH - effectiveH - margin));
+      let maxH: number;
+      if (spaceBelow >= popH) {
+        top = gearBottom + gap;
+        maxH = spaceBelow;
+      } else if (spaceAbove >= popH) {
+        top = gearTop - gap - popH;
+        maxH = spaceAbove;
+      } else if (spaceBelow >= spaceAbove) {
+        top = gearBottom + gap;
+        maxH = spaceBelow;
       } else {
-        top = Math.max(margin, gearTop - gap - effectiveH);
+        top = margin;
+        maxH = spaceAbove;
       }
       const left = Math.max(margin, Math.min(gearRight - popW, containerW - popW - margin));
 
@@ -329,6 +336,7 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
       pop.style.right = 'auto';
       pop.style.top = `${Math.round(top)}px`;
       pop.style.maxHeight = `${Math.round(maxH)}px`;
+      pop.style.overflowY = 'auto';
       pop.style.marginTop = '0';
     };
     const onPointerDown = (e: Event) => {
