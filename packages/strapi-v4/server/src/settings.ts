@@ -180,6 +180,10 @@ export async function getUploadDefaults(strapi: any) {
   return {
     convertOnUpload: s.convertOnUpload,
     quality: s.quality,
+    lossless: s.lossless,
+    metadata: s.metadata,
+    maxWidth: s.maxWidth,
+    maxHeight: s.maxHeight,
     excludedFolders: s.excludedFolders,
   };
 }

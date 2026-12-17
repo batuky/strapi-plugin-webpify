@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildUrlMap, convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import {
+  buildUrlMap,
+  convertImage,
+  extractJobConversionOptions,
+  mergeConversionOptions,
+  type ItemOutcome,
+} from '@strapi-plugin-webpify/core';
 import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
@@ -47,6 +53,7 @@ export async function migrateFile(
   strapi: any,
   fileId: number,
   jobId: number | null,
+  jobParams?: Record<string, unknown>,
 ): Promise<ItemOutcome> {
   const original = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId }, populate: ['folder'] });
   if (!original) return { status: 'skipped', reason: 'missing' };
@@ -56,17 +63,18 @@ export async function migrateFile(
   if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
+  const effective = mergeConversionOptions(settings, extractJobConversionOptions(jobParams));
   const result = await convertImage(await readOriginal(strapi, original), {
     mime: original.mime,
-    quality: settings.quality,
-    lossless: settings.lossless,
+    quality: effective.quality,
+    lossless: effective.lossless,
     effort: settings.effort,
     keepIfLarger: settings.keepIfLarger,
-    metadata: settings.metadata,
+    metadata: effective.metadata,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
-    maxWidth: settings.maxWidth ?? undefined,
-    maxHeight: settings.maxHeight ?? undefined,
+    maxWidth: effective.maxWidth ?? undefined,
+    maxHeight: effective.maxHeight ?? undefined,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 

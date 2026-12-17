@@ -9,7 +9,7 @@ export function createBulkJob(strapi: any): BulkConversionJob {
     getKnex: () => strapi.db.connection,
     getMetadata: () => strapi.db.metadata,
     fileUid: FILE_UID,
-    processItem: (fileId, jobId) => migrateFile(strapi, fileId, jobId),
+    processItem: (fileId, jobId, params) => migrateFile(strapi, fileId, jobId, params),
     isCandidate: (fileId) => isCandidate(strapi, fileId),
     settings: () => resolveSettings(strapi),
     getMemoryProbe: () => strapi.config.get('plugin::webpify.memoryProbe'),

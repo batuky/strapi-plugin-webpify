@@ -75,8 +75,16 @@ describe('BulkConversion', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /select all/i }));
     fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start conversion/i })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
 
-    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ all: true, filter: { folder: undefined, mime: undefined, minSize: undefined, maxSize: undefined } }));
+    await waitFor(() =>
+      expect(api.start).toHaveBeenCalledWith({
+        all: true,
+        filter: { folder: undefined, mime: undefined, minSize: undefined, maxSize: undefined },
+        options: { quality: 80, lossless: false, metadata: 'strip', maxWidth: null, maxHeight: null },
+      }),
+    );
     await waitFor(() => expect(screen.getByText(/completed: 2 converted/i)).toBeTruthy());
   });
 
@@ -122,6 +130,8 @@ describe('BulkConversion', () => {
     await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /select all/i }));
     fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start conversion/i })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
 
     // Shows processed, remaining, skipped, failed counts and the failure reason.
     await waitFor(() => expect(screen.getByText(/1 remaining/i)).toBeTruthy());
@@ -164,5 +174,65 @@ describe('BulkConversion', () => {
     renderBulk(api);
     await waitFor(() => expect(api.jobs).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText(/completed: 2 converted/i)).toBeTruthy());
+  });
+
+  it('pre-fills the start dialog from settings, sends edited Conversion options, and supports cancel', async () => {
+    const api = makeApi({
+      defaults: vi.fn().mockResolvedValue({
+        quality: 72,
+        lossless: true,
+        metadata: 'keep-icc',
+        maxWidth: 1600,
+        maxHeight: 1200,
+      }),
+    });
+
+    renderBulk(api);
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+
+    // Select one candidate and open start dialog.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'hero.png' }));
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+
+    await waitFor(() => expect(screen.getByText(/start bulk conversion/i)).toBeTruthy());
+    expect(api.defaults).toHaveBeenCalledTimes(1);
+
+    // Pre-filled values from settings.
+    const qualityInput = screen.getByLabelText(/^quality$/i) as HTMLInputElement;
+    const losslessInput = screen.getByLabelText(/lossless for png/i) as HTMLInputElement;
+    const maxWidthInput = screen.getByLabelText(/max width/i) as HTMLInputElement;
+    const maxHeightInput = screen.getByLabelText(/max height/i) as HTMLInputElement;
+    expect(qualityInput.value).toBe('72');
+    expect(losslessInput.checked).toBe(true);
+    expect(maxWidthInput.value.replace(/,/g, '')).toBe('1600');
+    expect(maxHeightInput.value.replace(/,/g, '')).toBe('1200');
+
+    // Cancel closes the dialog without starting a job.
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(api.start).not.toHaveBeenCalled();
+
+    // Re-open, edit options, and confirm.
+    fireEvent.click(screen.getByRole('button', { name: /convert to webp/i }));
+    await waitFor(() => expect(screen.getByLabelText(/^quality$/i)).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText(/^quality$/i), { target: { value: '65' } });
+    fireEvent.click(screen.getByLabelText(/lossless for png/i));
+    fireEvent.change(screen.getByLabelText(/max width/i), { target: { value: '800' } });
+    fireEvent.change(screen.getByLabelText(/max height/i), { target: { value: '' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /start conversion/i }));
+
+    await waitFor(() =>
+      expect(api.start).toHaveBeenCalledWith({
+        fileIds: [1],
+        options: {
+          quality: 65,
+          lossless: false,
+          metadata: 'keep-icc',
+          maxWidth: 800,
+          maxHeight: null,
+        },
+      }),
+    );
   });
 });

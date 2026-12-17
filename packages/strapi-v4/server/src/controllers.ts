@@ -1,4 +1,9 @@
-import type { BulkConversionJob, JobControlAction } from '@strapi-plugin-webpify/core';
+import {
+  pickConversionOptions,
+  validateConversionOptions,
+  type BulkConversionJob,
+  type JobControlAction,
+} from '@strapi-plugin-webpify/core';
 import { candidateIds, listCandidates, type CandidateFilters } from './candidates';
 import { getAdminView, getUploadDefaults, resetAdminSettings, saveAdminSettings, validateSettings } from './settings';
 
@@ -64,12 +69,19 @@ export const jobsController = ({ strapi }: { strapi: any }) => {
       if (body.all !== true && !validIds) {
         return ctx.badRequest('Send `fileIds` (array of file ids) or `all: true`');
       }
+      let options: Record<string, unknown> | undefined;
+      if (body.options !== undefined) {
+        const errors = validateConversionOptions(body.options);
+        if (errors.length) return ctx.badRequest(errors.join('; '));
+        options = pickConversionOptions(body.options) as Record<string, unknown>;
+      }
       const filters = parseFilters(body.filters);
       const ids = body.all === true ? await candidateIds(strapi, filters) : (fileIds as number[]);
       const id = await bulk().create(ids, {
         all: body.all === true,
         fileIds: validIds ? fileIds : undefined,
         filters,
+        ...(options !== undefined ? { options } : {}),
       });
       ctx.status = 202;
       ctx.body = { data: await bulk().view(id) };
