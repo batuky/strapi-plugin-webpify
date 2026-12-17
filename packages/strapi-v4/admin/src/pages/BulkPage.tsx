@@ -8,6 +8,10 @@ import {
   Flex,
   HeaderLayout,
   Main,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalLayout,
   NumberInput,
   SingleSelect,
   SingleSelectOption,
@@ -16,6 +20,7 @@ import {
   Td,
   Th,
   Thead,
+  ToggleInput,
   Tr,
   Typography,
 } from '@strapi/design-system';
@@ -46,13 +51,31 @@ interface Job {
   items: JobItem[];
 }
 
+type MetadataMode = 'strip' | 'keep-icc';
+
+interface ConversionOptions {
+  quality: number;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
+}
+
+const DEFAULT_CONVERSION_OPTIONS: ConversionOptions = {
+  quality: 80,
+  lossless: false,
+  metadata: 'strip',
+  maxWidth: null,
+  maxHeight: null,
+};
+
 const PAGE_SIZE = 20;
 const FINAL = ['completed', 'cancelled'];
 const KNOWN_REASONS = new Set(['missing', 'larger', 'paired']);
 
 const Page = () => {
   const { formatMessage } = useIntl();
-  const t = (id: string) => formatMessage({ id: getTrad(id) });
+  const t = (id: string, values?: Record<string, string | number>) => formatMessage({ id: getTrad(id) }, values);
   const toggleNotification = useNotification();
   const { get, post } = useFetchClient();
   const { allowedActions } = useRBAC({ convert: PERMISSIONS.convert });
@@ -67,6 +90,14 @@ const Page = () => {
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [job, setJob] = useState<Job | null>(null);
+  const [startTarget, setStartTarget] = useState<'selected' | 'all' | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [optQuality, setOptQuality] = useState<number | undefined>(DEFAULT_CONVERSION_OPTIONS.quality);
+  const [optLossless, setOptLossless] = useState<boolean>(DEFAULT_CONVERSION_OPTIONS.lossless);
+  const [optMetadata, setOptMetadata] = useState<MetadataMode>(DEFAULT_CONVERSION_OPTIONS.metadata);
+  const [optMaxWidth, setOptMaxWidth] = useState<number | undefined>(undefined);
+  const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
+  const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
   const timer = useRef<ReturnType<typeof setTimeout>>();
 
   const filters = { type: type || undefined, folder, minSize, maxSize };
@@ -123,6 +154,44 @@ const Page = () => {
       clearTimeout(timer.current);
     };
   }, [get, poll]);
+
+  const openStartDialog = async (target: 'selected' | 'all') => {
+    let base: Partial<ConversionOptions> = {};
+    try {
+      const res = await get('/webpify/upload-defaults');
+      base = res.data?.data ?? {};
+    } catch {
+      base = {};
+    }
+    const q = base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality;
+    setFallbackQuality(q);
+    setOptQuality(q);
+    setOptLossless(base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless);
+    setOptMetadata(base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata);
+    setOptMaxWidth(base.maxWidth ?? undefined);
+    setOptMaxHeight(base.maxHeight ?? undefined);
+    setStartTarget(target);
+  };
+
+  const confirmStart = async () => {
+    if (!startTarget) return;
+    setStarting(true);
+    try {
+      const options: ConversionOptions = {
+        quality: optQuality ?? fallbackQuality,
+        lossless: optLossless,
+        metadata: optMetadata,
+        maxWidth: optMaxWidth ?? null,
+        maxHeight: optMaxHeight ?? null,
+      };
+      const body =
+        startTarget === 'all' ? { all: true, filters, options } : { fileIds: [...selected], options };
+      await start(body);
+      setStartTarget(null);
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const start = async (body: Record<string, unknown>) => {
     try {
@@ -183,10 +252,10 @@ const Page = () => {
           tab === 'candidates' &&
           allowedActions.canConvert && (
             <Flex gap={2}>
-              <Button disabled={running || !selected.size} onClick={() => start({ fileIds: [...selected] })}>
+              <Button disabled={running || !selected.size} onClick={() => openStartDialog('selected')}>
                 {t('bulk.convertSelected')}
               </Button>
-              <Button variant="secondary" disabled={running || !total} onClick={() => start({ all: true, filters })}>
+              <Button variant="secondary" disabled={running || !total} onClick={() => openStartDialog('all')}>
                 {t('bulk.convertAll')}
               </Button>
             </Flex>
@@ -340,6 +409,86 @@ const Page = () => {
           )}
         </Flex>
       </ContentLayout>
+
+      {startTarget && (
+        <ModalLayout onClose={() => setStartTarget(null)} labelledBy="webpify-start-modal-title">
+          <ModalHeader>
+            <Typography fontWeight="bold" id="webpify-start-modal-title">
+              {t('bulk.startDialog.title')}
+            </Typography>
+          </ModalHeader>
+          <ModalBody>
+            <Flex direction="column" alignItems="stretch" gap={4}>
+              <Typography>
+                {t('bulk.startDialog.description', {
+                  count: startTarget === 'all' ? total : selected.size,
+                })}
+              </Typography>
+              <NumberInput
+                name="bulkQuality"
+                label={t('settings.quality.label')}
+                hint={t('settings.quality.hint')}
+                value={optQuality}
+                onValueChange={setOptQuality}
+              />
+              <ToggleInput
+                name="bulkLossless"
+                label={t('settings.lossless.label')}
+                hint={t('settings.lossless.hint')}
+                onLabel={t('settings.on')}
+                offLabel={t('settings.off')}
+                checked={optLossless}
+                onChange={(e: any) => setOptLossless(e.target.checked)}
+              />
+              <SingleSelect
+                name="bulkMetadata"
+                label={t('settings.metadata.label')}
+                hint={t('settings.metadata.hint')}
+                value={optMetadata}
+                onChange={(v: string) => setOptMetadata(v as MetadataMode)}
+              >
+                <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+                <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+              </SingleSelect>
+              <Flex direction="column" alignItems="stretch" gap={2}>
+                <Flex gap={4}>
+                  <Box flex="1">
+                    <NumberInput
+                      name="bulkMaxWidth"
+                      label={t('settings.maxWidth.label')}
+                      value={optMaxWidth}
+                      onValueChange={setOptMaxWidth}
+                    />
+                  </Box>
+                  <Box flex="1">
+                    <NumberInput
+                      name="bulkMaxHeight"
+                      label={t('settings.maxHeight.label')}
+                      value={optMaxHeight}
+                      onValueChange={setOptMaxHeight}
+                    />
+                  </Box>
+                </Flex>
+                <Typography variant="pi" textColor="neutral600">
+                  {t('bulk.startDialog.maxDimensions.hint')}
+                </Typography>
+              </Flex>
+            </Flex>
+          </ModalBody>
+          <ModalFooter
+            startActions={
+              <Button variant="tertiary" disabled={starting} onClick={() => setStartTarget(null)}>
+                {t('bulk.startDialog.cancel')}
+              </Button>
+            }
+            endActions={
+              <Button disabled={starting} loading={starting} onClick={confirmStart}>
+                {t('bulk.startDialog.confirm')}
+              </Button>
+            }
+          />
+        </ModalLayout>
+      )}
     </Main>
   );
 };

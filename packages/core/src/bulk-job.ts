@@ -13,7 +13,122 @@ import {
   type MemoryProbe,
   type PauseReason,
 } from './runner';
+import type { MetadataMode } from './convert';
 import { JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
+
+export interface ConversionOptionsOverride {
+  quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
+}
+
+export interface ResolvedConversionOptions {
+  quality: number;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
+}
+
+const CONVERSION_OPTION_KEYS = ['quality', 'lossless', 'metadata', 'maxWidth', 'maxHeight'] as const;
+
+const isNullablePositiveInt = (v: unknown) =>
+  v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
+
+/** Validates optional Conversion options for a Bulk conversion job. Returns error messages; empty when valid. */
+export function validateConversionOptions(input: unknown): string[] {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return ['options must be an object'];
+  }
+  const errors: string[] = [];
+  const allowed = new Set<string>(CONVERSION_OPTION_KEYS);
+  for (const [key, value] of Object.entries(input)) {
+    if (!allowed.has(key)) {
+      errors.push(`${key}: unknown or not allowed option`);
+      continue;
+    }
+    if (value === undefined) continue;
+    switch (key) {
+      case 'quality':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+          errors.push('quality must be an integer between 1 and 100');
+        }
+        break;
+      case 'lossless':
+        if (typeof value !== 'boolean') {
+          errors.push('lossless must be a boolean');
+        }
+        break;
+      case 'metadata':
+        if (value !== 'strip' && value !== 'keep-icc') {
+          errors.push("metadata must be 'strip' or 'keep-icc'");
+        }
+        break;
+      case 'maxWidth':
+      case 'maxHeight':
+        if (!isNullablePositiveInt(value)) {
+          errors.push(`${key} must be a positive integer or null`);
+        }
+        break;
+    }
+  }
+  return errors;
+}
+
+/** Picks only defined Conversion option keys (preserving explicit `null` for dimensions). */
+export function pickConversionOptions(input: Record<string, unknown>): ConversionOptionsOverride {
+  const out: ConversionOptionsOverride = {};
+  if (input.quality !== undefined) out.quality = input.quality as number;
+  if (input.lossless !== undefined) out.lossless = input.lossless as boolean;
+  if (input.metadata !== undefined) out.metadata = input.metadata as MetadataMode;
+  if (input.maxWidth !== undefined) out.maxWidth = input.maxWidth as number | null;
+  if (input.maxHeight !== undefined) out.maxHeight = input.maxHeight as number | null;
+  return out;
+}
+
+/** Extracts stored Conversion options from persisted job params, if present. */
+export function extractJobConversionOptions(
+  params?: Record<string, unknown>,
+): ConversionOptionsOverride | undefined {
+  const raw = params?.options;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  return pickConversionOptions(raw as Record<string, unknown>);
+}
+
+/** Merges stored job Conversion options over the current settings. */
+export function mergeConversionOptions(
+  base: ResolvedConversionOptions,
+  override?: ConversionOptionsOverride,
+): ResolvedConversionOptions {
+  if (!override) return { ...base };
+  return {
+    quality: override.quality !== undefined ? override.quality : base.quality,
+    lossless: override.lossless !== undefined ? override.lossless : base.lossless,
+    metadata: override.metadata !== undefined ? override.metadata : base.metadata,
+    maxWidth: 'maxWidth' in override && override.maxWidth !== undefined ? override.maxWidth : base.maxWidth,
+    maxHeight: 'maxHeight' in override && override.maxHeight !== undefined ? override.maxHeight : base.maxHeight,
+  };
+}
+
+function parseJobParams(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return undefined;
+}
 
 export interface BulkJobSettings {
   concurrency: number;
@@ -109,6 +224,7 @@ export interface JobView {
   id: number;
   status: JobStatus;
   pauseReason?: PauseReason;
+  params?: Record<string, unknown>;
   counts: JobCounts;
   items: JobItemView[];
 }
@@ -119,7 +235,7 @@ export interface BulkConversionJobOptions {
   knex: Knex;
   tables: BulkJobTables;
   /** Per-file step; throwing marks the item failed and the job continues. */
-  processItem(fileId: number, jobId: number): Promise<ItemOutcome>;
+  processItem(fileId: number, jobId: number, params?: Record<string, unknown>): Promise<ItemOutcome>;
   /** Candidate predicate used at `create()` to exclude non-Candidates from the item list. */
   isCandidate(fileId: number): Promise<boolean> | boolean;
   /** Static overrides or a resolver called per job run. */
@@ -488,6 +604,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
 
       const jobRow = next[0] as Record<string, unknown>;
       const jobId = Number(jobRow[tables.jobs.id]);
+      const jobParams = parseJobParams(jobRow[tables.jobs.params]);
       const settings = await resolveSettings();
       if (stopped) return;
       let detached = false;
@@ -565,7 +682,7 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
                 }),
         },
         memory: memoryProbe,
-        processItem: (item: JobItem) => processItem(Number(item.id), jobId),
+        processItem: (item: JobItem) => processItem(Number(item.id), jobId, jobParams),
         concurrency: settings.concurrency,
         delayBetweenFilesMs: settings.delayBetweenFilesMs,
         heapPauseRatio: settings.heapPauseRatio,
@@ -655,6 +772,10 @@ export function createBulkConversionJob(opts: BulkConversionJobOptions): BulkCon
     const pauseReason = job[tables.jobs.pauseReason];
     if (pauseReason !== null && pauseReason !== undefined) {
       result.pauseReason = pauseReason as PauseReason;
+    }
+    const params = parseJobParams(job[tables.jobs.params]);
+    if (params !== undefined) {
+      result.params = params;
     }
     return result;
   };
@@ -837,7 +958,7 @@ export interface LazyBulkConversionJobOptions {
   getKnex: () => Knex;
   getMetadata: () => TableMetadataPort;
   fileUid?: string;
-  processItem(fileId: number, jobId: number): Promise<ItemOutcome>;
+  processItem(fileId: number, jobId: number, params?: Record<string, unknown>): Promise<ItemOutcome>;
   isCandidate(fileId: number): Promise<boolean> | boolean;
   settings?: BulkConversionJobOptions['settings'];
   clock?: JobClock;

@@ -36,14 +36,19 @@ export {
   DEFAULT_JOB_SETTINGS,
   DEFAULT_JOB_TABLES,
   ensurePairUniqueIndex,
+  extractJobConversionOptions,
+  mergeConversionOptions,
   normalizeMemoryProbe,
+  pickConversionOptions,
   resolveBulkJobTables,
+  validateConversionOptions,
 } from './bulk-job';
 export type {
   BulkConversionJob,
   BulkConversionJobOptions,
   BulkJobSettings,
   BulkJobTables,
+  ConversionOptionsOverride,
   EnsurePairUniqueIndexOptions,
   JobClock,
   JobControlAction,
@@ -51,6 +56,7 @@ export type {
   JobItemView,
   JobView,
   LazyBulkConversionJobOptions,
+  ResolvedConversionOptions,
   TableMetadataEntry,
   TableMetadataPort,
 } from './bulk-job';
