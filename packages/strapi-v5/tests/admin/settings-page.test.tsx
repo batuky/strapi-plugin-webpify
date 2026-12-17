@@ -11,8 +11,22 @@ import en from '../../admin/src/translations/en.json';
 import tr from '../../admin/src/translations/tr.json';
 
 const view = {
-  settings: { convertOnUpload: true, quality: 60, excludedFolders: ['Logos'], keepIfLarger: false },
-  defaults: { convertOnUpload: true, quality: 60, excludedFolders: ['Logos'], keepIfLarger: false },
+  settings: {
+    convertOnUpload: true,
+    quality: 60,
+    excludedFolders: ['Logos'],
+    keepIfLarger: false,
+    maxWidth: null as number | null,
+    maxHeight: null as number | null,
+  },
+  defaults: {
+    convertOnUpload: true,
+    quality: 60,
+    excludedFolders: ['Logos'],
+    keepIfLarger: false,
+    maxWidth: null as number | null,
+    maxHeight: null as number | null,
+  },
   overridden: [] as string[],
 };
 
@@ -59,6 +73,36 @@ describe('settings form', () => {
   it('renders Turkish labels', () => {
     renderForm({}, 'tr');
     expect(screen.getByRole('button', { name: /kaydet/i })).toBeTruthy();
+  });
+
+  it('edits maxWidth and maxHeight and warns that upload-time resizing is permanent', async () => {
+    const { onSave } = renderForm();
+    const maxW = screen.getByLabelText(/max width/i) as HTMLInputElement;
+    const maxH = screen.getByLabelText(/max height/i) as HTMLInputElement;
+    expect(maxW.value).toBe('');
+    expect(maxH.value).toBe('');
+    expect(document.body.textContent).toMatch(/permanent/i);
+
+    fireEvent.change(maxW, { target: { value: '1920' } });
+    fireEvent.change(maxH, { target: { value: '1080' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]![0]).toMatchObject({ maxWidth: 1920, maxHeight: 1080 });
+  });
+
+  it('allows clearing maxWidth / maxHeight back to null', async () => {
+    const { onSave } = renderForm({
+      view: {
+        ...view,
+        settings: { ...view.settings, maxWidth: 1920, maxHeight: 1080 },
+      },
+    });
+    const maxW = screen.getByLabelText(/max width/i) as HTMLInputElement;
+    expect(maxW.value.replace(/,/g, '')).toBe('1920');
+    fireEvent.change(maxW, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]![0]).toMatchObject({ maxWidth: null, maxHeight: 1080 });
   });
 });
 

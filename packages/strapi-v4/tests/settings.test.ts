@@ -28,6 +28,8 @@ describe('settings API', () => {
       quality: 60,
       excludedFolders: [],
       keepIfLarger: false,
+      maxWidth: null,
+      maxHeight: null,
     });
     expect(JSON.stringify(res.body)).not.toMatch(/maxSync/);
   });
@@ -56,9 +58,33 @@ describe('settings API', () => {
       { excludedFolders: 'x' },
       { excludedFolders: [{}] },
       { keepIfLarger: 1 },
+      { maxWidth: 0 },
+      { maxWidth: -100 },
+      { maxWidth: 100.5 },
+      { maxWidth: '800' },
+      { maxHeight: 0 },
+      { maxHeight: -1 },
+      { maxHeight: 50.25 },
+      { maxHeight: true },
     ];
     for (const body of bad) expect((await put(body)).status).toBe(400);
     expect((await get()).body.data.settings.quality).toBe(60);
+  });
+
+  it('stores, clears, and resets maxWidth and maxHeight', async () => {
+    const saved = await put({ maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings).toMatchObject({ maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.body.data.overridden).toBe(true);
+
+    const cleared = await put({ maxWidth: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: 1080 });
+
+    const restored = await reset();
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: null });
+    expect(restored.body.data.overridden).toBe(false);
   });
 
   it('ignores ops limits sent by the client', async () => {
@@ -120,6 +146,8 @@ describe('settings API', () => {
 describe('config validation', () => {
   it('refuses to boot with invalid config values', async () => {
     await expect(bootApp({ webpifyConfig: { quality: 500 } })).rejects.toThrow(/quality/);
+    await expect(bootApp({ webpifyConfig: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/);
+    await expect(bootApp({ webpifyConfig: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/);
     await expect(bootApp({ webpifyConfig: { lockRetryMs: 0 } })).rejects.toThrow(/lockRetryMs/);
   });
 });

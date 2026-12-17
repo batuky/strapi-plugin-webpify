@@ -40,3 +40,7 @@ export const makeSvg = () =>
 export async function sniffFormat(buffer: Buffer): Promise<string | undefined> {
   return (await sharp(buffer).metadata()).format;
 }
+
+export async function imageInfo(buffer: Buffer) {
+  return sharp(buffer).metadata();
+}

@@ -126,6 +126,8 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
+      maxWidth: settings.maxWidth ?? undefined,
+      maxHeight: settings.maxHeight ?? undefined,
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
     });

@@ -161,4 +161,113 @@ describe('convertImage (seam 3: converter decisions)', () => {
       convertImage(input, { mime: 'image/jpeg', limitInputPixels: 1000 }),
     ).rejects.toThrow();
   });
+
+  describe('maximum dimensions (maxWidth / maxHeight)', () => {
+    it('produces identical output when neither maxWidth nor maxHeight is set', async () => {
+      const input = await jpeg(200, 100);
+      const baseline = await convertImage(input, { mime: 'image/jpeg' });
+      const withUndefined = await convertImage(input, {
+        mime: 'image/jpeg',
+        maxWidth: undefined,
+        maxHeight: undefined,
+      });
+
+      expect(baseline.status).toBe('converted');
+      expect(withUndefined.status).toBe('converted');
+      if (baseline.status !== 'converted' || withUndefined.status !== 'converted') return;
+      expect(withUndefined.buffer.equals(baseline.buffer)).toBe(true);
+      expect(withUndefined.width).toBe(200);
+      expect(withUndefined.height).toBe(100);
+    });
+
+    it('scales down to fit inside maxWidth x maxHeight keeping aspect ratio and reports resized dimensions', async () => {
+      const input = await jpeg(400, 200); // 2:1 landscape
+
+      const byBoth = await convertImage(input, { mime: 'image/jpeg', maxWidth: 100, maxHeight: 100 });
+      expect(byBoth.status).toBe('converted');
+      if (byBoth.status !== 'converted') return;
+      expect(byBoth.width).toBe(100);
+      expect(byBoth.height).toBe(50);
+      const metaBoth = await sharp(byBoth.buffer).metadata();
+      expect(metaBoth.width).toBe(100);
+      expect(metaBoth.height).toBe(50);
+
+      const byHeightOnly = await convertImage(input, { mime: 'image/jpeg', maxHeight: 50 });
+      expect(byHeightOnly.status).toBe('converted');
+      if (byHeightOnly.status !== 'converted') return;
+      expect(byHeightOnly.width).toBe(100);
+      expect(byHeightOnly.height).toBe(50);
+
+      const byWidthOnly = await convertImage(input, { mime: 'image/jpeg', maxWidth: 200 });
+      expect(byWidthOnly.status).toBe('converted');
+      if (byWidthOnly.status !== 'converted') return;
+      expect(byWidthOnly.width).toBe(200);
+      expect(byWidthOnly.height).toBe(100);
+    });
+
+    it('never enlarges images smaller than the box', async () => {
+      const input = await png(64, 32);
+      const result = await convertImage(input, {
+        mime: 'image/png',
+        maxWidth: 500,
+        maxHeight: 500,
+        keepIfLarger: true,
+      });
+
+      expect(result.status).toBe('converted');
+      if (result.status !== 'converted') return;
+      expect(result.width).toBe(64);
+      expect(result.height).toBe(32);
+      const meta = await sharp(result.buffer).metadata();
+      expect(meta.width).toBe(64);
+      expect(meta.height).toBe(32);
+    });
+
+    it('applies resizing after EXIF orientation', async () => {
+      // Raw 400x200 with EXIF orientation 6 (90° CW) displays as 200x400 portrait.
+      // Fitting portrait 200x400 into maxWidth 100 yields 100x200 (not 50x100).
+      const input = await sharp(noise(400, 200, 3), { raw: { width: 400, height: 200, channels: 3 } })
+        .withMetadata({ orientation: 6 })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+
+      const result = await convertImage(input, { mime: 'image/jpeg', maxWidth: 100 });
+
+      expect(result.status).toBe('converted');
+      if (result.status !== 'converted') return;
+      expect(result.width).toBe(100);
+      expect(result.height).toBe(200);
+      const meta = await sharp(result.buffer).metadata();
+      expect(meta.width).toBe(100);
+      expect(meta.height).toBe(200);
+    });
+
+    it('compares final resized output against input for keepIfLarger', async () => {
+      // Tiny PNG stays 16x16 (no enlarge) and lossy WebP is larger -> skipped when keepIfLarger is false.
+      const tiny = await tinyPng();
+      const skipped = await convertImage(tiny, {
+        mime: 'image/png',
+        maxWidth: 100,
+        keepIfLarger: false,
+      });
+      expect(skipped).toEqual({ status: 'skipped', reason: 'larger' });
+
+      // When resizing shrinks the output below input size, keepIfLarger: false allows it.
+      const largeSolid = await sharp({
+        create: { width: 400, height: 400, channels: 3, background: { r: 10, g: 20, b: 30 } },
+      })
+        .jpeg({ quality: 95 })
+        .toBuffer();
+      const resized = await convertImage(largeSolid, {
+        mime: 'image/jpeg',
+        maxWidth: 64,
+        keepIfLarger: false,
+      });
+      expect(resized.status).toBe('converted');
+      if (resized.status !== 'converted') return;
+      expect(resized.bytes).toBeLessThanOrEqual(largeSolid.length);
+      expect(resized.width).toBe(64);
+      expect(resized.height).toBe(64);
+    });
+  });
 });

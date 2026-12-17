@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type TestApp } from './helpers/app';
-import { makeGif, makeJpeg, makePng, makeSvg, makeTinyPng, sniffFormat } from './helpers/images';
+import { imageInfo, makeGif, makeJpeg, makePng, makeSvg, makeTinyPng, sniffFormat } from './helpers/images';
 
 let t: TestApp;
 beforeAll(async () => {
@@ -120,6 +120,30 @@ describe('upload-time conversion (defaults: convertOnUpload on)', () => {
       expect(res.body[0].webpify).toEqual({ converted: true });
       const file = await t.findFile(res.body[0].id);
       expect(file.mime).toBe('image/webp');
+    }
+  });
+
+  it('resizes uploaded images to fit maxWidth / maxHeight settings', async () => {
+    const saved = await t.agent
+      .put('/webpify/settings')
+      .set({ Authorization: `Bearer ${t.adminToken}` })
+      .send({ maxWidth: 100, maxHeight: 100 });
+    expect(saved.status).toBe(200);
+    try {
+      const res = await t.upload(await makePng(400, 200), {
+        filename: 'wide-upload.png',
+        contentType: 'image/png',
+      });
+      expect(res.status).toBe(200);
+      const file = await t.findFile(res.body[0].id);
+      expect(file.mime).toBe('image/webp');
+      expect(file.width).toBe(100);
+      expect(file.height).toBe(50);
+      const info = await imageInfo(t.readStored(file.url));
+      expect(info.width).toBe(100);
+      expect(info.height).toBe(50);
+    } finally {
+      await t.agent.delete('/webpify/settings').set({ Authorization: `Bearer ${t.adminToken}` });
     }
   });
 });

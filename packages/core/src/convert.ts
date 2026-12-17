@@ -9,6 +9,10 @@ export interface ConvertOptions {
   quality?: number;
   /** Keep the WebP even when it is bigger than the input. Default false. */
   keepIfLarger?: boolean;
+  /** Maximum output width in pixels (aspect ratio preserved, never enlarged). */
+  maxWidth?: number;
+  /** Maximum output height in pixels (aspect ratio preserved, never enlarged). */
+  maxHeight?: number;
   /** Skip inputs bigger than this many MB (checked before decoding). No limit when unset. */
   maxSyncMB?: number;
   /** Skip inputs with more than this many megapixels (header only). No limit when unset. */
@@ -74,8 +78,16 @@ export async function convertImage(
     }
   }
 
-  const { data, info } = await sharp(input, { limitInputPixels })
-    .rotate() // apply EXIF orientation: metadata is stripped from the output
+  let pipeline = sharp(input, { limitInputPixels }).rotate(); // apply EXIF orientation before resizing
+  if (options.maxWidth !== undefined || options.maxHeight !== undefined) {
+    pipeline = pipeline.resize({
+      width: options.maxWidth,
+      height: options.maxHeight,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
+  }
+  const { data, info } = await pipeline
     .webp({ quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 })
     .toBuffer({ resolveWithObject: true });
 

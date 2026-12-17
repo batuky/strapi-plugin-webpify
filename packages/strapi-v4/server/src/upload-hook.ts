@@ -127,6 +127,8 @@ export function installUploadHook(strapi: any): void {
       mime: file.mime,
       quality: validQuality(choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
+      maxWidth: settings.maxWidth ?? undefined,
+      maxHeight: settings.maxHeight ?? undefined,
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
     });

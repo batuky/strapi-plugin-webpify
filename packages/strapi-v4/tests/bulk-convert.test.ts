@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type TestApp } from './helpers/app';
-import { makeGif, makeJpeg, makeNoisePng, makeTinyPng, sniffFormat } from './helpers/images';
+import { imageInfo, makeGif, makeJpeg, makeNoisePng, makeTinyPng, sniffFormat } from './helpers/images';
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const ARTICLE = 'api::article.article';
@@ -351,6 +351,36 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
         expect(await t.strapi.db.query('plugin::upload.file').count()).toBe(filesBefore);
       } finally {
         uploadService.upload = origUpload;
+      }
+    });
+
+    it('applies maxWidth / maxHeight to the WebP copy and leaves the Original unchanged', async () => {
+      const orig = await png('wide-bulk.png', undefined, await makeNoisePng(400, 200));
+      const saved = await t.agent
+        .put('/webpify/settings')
+        .set(auth(t.adminToken))
+        .send({ maxWidth: 100, maxHeight: 100 });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({ fileIds: [orig.id] });
+        expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+        const copy = await copyOf('wide-bulk.png');
+        expect(copy).toBeTruthy();
+        expect(copy.width).toBe(100);
+        expect(copy.height).toBe(50);
+        const copyInfo = await imageInfo(t.readStored(copy.url));
+        expect(copyInfo.width).toBe(100);
+        expect(copyInfo.height).toBe(50);
+
+        const refreshedOrig = await t.findFile(orig.id);
+        expect(refreshedOrig.width).toBe(400);
+        expect(refreshedOrig.height).toBe(200);
+        const origInfo = await imageInfo(t.readStored(refreshedOrig.url));
+        expect(origInfo.width).toBe(400);
+        expect(origInfo.height).toBe(200);
+      } finally {
+        await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
       }
     });
   });

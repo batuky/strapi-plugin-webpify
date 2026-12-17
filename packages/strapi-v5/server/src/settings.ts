@@ -4,6 +4,9 @@ export interface WebpifySettings {
   /** Folder names or ids. A folder is excluded when it, or any ancestor, matches. */
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
+  /** Optional maximum output dimensions in pixels (null = unset). */
+  maxWidth: number | null;
+  maxHeight: number | null;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Bulk conversion: parallel files and pause between files (ms). Config only. */
@@ -24,6 +27,8 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   quality: 80,
   excludedFolders: [],
   keepIfLarger: false,
+  maxWidth: null,
+  maxHeight: null,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -37,7 +42,14 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 };
 
 /** Keys an admin may override from the settings page (stored in the plugin store). */
-export const STORE_KEYS = ['convertOnUpload', 'quality', 'excludedFolders', 'keepIfLarger'] as const;
+export const STORE_KEYS = [
+  'convertOnUpload',
+  'quality',
+  'excludedFolders',
+  'keepIfLarger',
+  'maxWidth',
+  'maxHeight',
+] as const;
 export type StoreKey = (typeof STORE_KEYS)[number];
 
 const storeHandle = (strapi: any) => strapi.store({ type: 'plugin', name: 'webpify', key: 'settings' });
@@ -46,6 +58,8 @@ const isBool = (v: unknown) => typeof v === 'boolean';
 const isFolderRef = (v: unknown) =>
   (typeof v === 'string' && v.length > 0) || (typeof v === 'number' && Number.isFinite(v));
 const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const nullablePositiveInt = (v: unknown) =>
+  v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
 
 type Rule = [(v: unknown) => boolean, string];
 const RULES: Record<string, Rule> = {
@@ -59,6 +73,8 @@ const RULES: Record<string, Rule> = {
     (v) => Array.isArray(v) && v.every(isFolderRef),
     'must be an array of folder names or ids',
   ],
+  maxWidth: [nullablePositiveInt, 'must be a positive integer or null'],
+  maxHeight: [nullablePositiveInt, 'must be a positive integer or null'],
 };
 const ratio = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
 
@@ -108,7 +124,7 @@ export async function readSettingsView(strapi: any) {
   return {
     settings: pick(effective),
     defaults: pick(config),
-    overridden: STORE_KEYS.filter((k) => stored[k] !== undefined && stored[k] !== null),
+    overridden: STORE_KEYS.filter((k) => stored[k] !== undefined),
   };
 }
 
@@ -141,7 +157,7 @@ export async function resolveSettings(strapi: any): Promise<WebpifySettings> {
     (await strapi.store({ type: 'plugin', name: 'webpify', key: 'settings' }).get()) ?? {};
   const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...config };
   for (const key of STORE_KEYS) {
-    if (stored[key] !== undefined && stored[key] !== null) merged[key] = stored[key];
+    if (stored[key] !== undefined) merged[key] = stored[key];
   }
   return merged as unknown as WebpifySettings;
 }

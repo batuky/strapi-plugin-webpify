@@ -4,6 +4,9 @@ export interface WebpifySettings {
   /** Folder ids or names. A folder is excluded together with its subfolders. */
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  /** Optional maximum output dimensions in pixels (null = unset). */
+  maxWidth: number | null;
+  maxHeight: number | null;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Number of files processed concurrently in a bulk job (default 1). */
@@ -29,6 +32,8 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   quality: 80,
   excludedFolders: [],
   keepIfLarger: false,
+  maxWidth: null,
+  maxHeight: null,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -42,7 +47,14 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 };
 
 /** Fields an admin may override from the settings page (stored in the plugin store). */
-const STORE_OVERRIDABLE = ['convertOnUpload', 'quality', 'excludedFolders', 'keepIfLarger'] as const;
+const STORE_OVERRIDABLE = [
+  'convertOnUpload',
+  'quality',
+  'excludedFolders',
+  'keepIfLarger',
+  'maxWidth',
+  'maxHeight',
+] as const;
 
 /**
  * config defaults < `plugins.webpify.config` < plugin-store values written
@@ -78,6 +90,12 @@ export function validateSettings(input: Record<string, unknown>): string[] {
   const ef = input.excludedFolders;
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
     errors.push('excludedFolders must be an array of folder ids or names');
+  }
+  for (const k of ['maxWidth', 'maxHeight']) {
+    const v = input[k];
+    if (v !== undefined && v !== null && !(typeof v === 'number' && Number.isInteger(v) && v >= 1)) {
+      errors.push(`${k} must be a positive integer or null`);
+    }
   }
   for (const k of ['maxSyncMB', 'maxSyncMegapixels', 'heapPollMs', 'lockTtlMs', 'lockHeartbeatMs', 'lockRetryMs']) {
     const v = input[k];
@@ -116,6 +134,8 @@ const pickAdmin = (s: WebpifySettings): AdminSettings => ({
   quality: s.quality,
   excludedFolders: s.excludedFolders,
   keepIfLarger: s.keepIfLarger,
+  maxWidth: s.maxWidth,
+  maxHeight: s.maxHeight,
 });
 
 const pluginStore = (strapi: any) => strapi.store({ type: 'plugin', name: 'webpify' });
