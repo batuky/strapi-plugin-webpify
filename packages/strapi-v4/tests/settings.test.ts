@@ -28,6 +28,7 @@ describe('settings API', () => {
       quality: 60,
       excludedFolders: [],
       keepIfLarger: false,
+      metadata: 'strip',
       maxWidth: null,
       maxHeight: null,
     });
@@ -66,6 +67,11 @@ describe('settings API', () => {
       { maxHeight: -1 },
       { maxHeight: 50.25 },
       { maxHeight: true },
+      { metadata: 'all' },
+      { metadata: 'keep-exif' },
+      { metadata: '' },
+      { metadata: null },
+      { metadata: true },
     ];
     for (const body of bad) expect((await put(body)).status).toBe(400);
     expect((await get()).body.data.settings.quality).toBe(60);
@@ -84,6 +90,18 @@ describe('settings API', () => {
     const restored = await reset();
     expect(restored.status).toBe(200);
     expect(restored.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: null });
+    expect(restored.body.data.overridden).toBe(false);
+  });
+
+  it('stores and resets metadata mode', async () => {
+    const saved = await put({ metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.metadata).toBe('keep-icc');
+    expect(saved.body.data.overridden).toBe(true);
+
+    const restored = await reset();
+    expect(restored.status).toBe(200);
+    expect(restored.body.data.settings.metadata).toBe('strip');
     expect(restored.body.data.overridden).toBe(false);
   });
 
@@ -148,6 +166,7 @@ describe('config validation', () => {
     await expect(bootApp({ webpifyConfig: { quality: 500 } })).rejects.toThrow(/quality/);
     await expect(bootApp({ webpifyConfig: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/);
     await expect(bootApp({ webpifyConfig: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/);
+    await expect(bootApp({ webpifyConfig: { metadata: 'all' } })).rejects.toThrow(/metadata/);
     await expect(bootApp({ webpifyConfig: { lockRetryMs: 0 } })).rejects.toThrow(/lockRetryMs/);
   });
 });

@@ -10,12 +10,24 @@ import { messagesFor } from '../../admin/src/translations';
 import en from '../../admin/src/translations/en.json';
 import tr from '../../admin/src/translations/tr.json';
 
+if (typeof globalThis.IntersectionObserver === 'undefined') {
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
 const view = {
   settings: {
     convertOnUpload: true,
     quality: 60,
     excludedFolders: ['Logos'],
     keepIfLarger: false,
+    metadata: 'strip' as 'strip' | 'keep-icc',
     maxWidth: null as number | null,
     maxHeight: null as number | null,
   },
@@ -24,6 +36,7 @@ const view = {
     quality: 60,
     excludedFolders: ['Logos'],
     keepIfLarger: false,
+    metadata: 'strip' as 'strip' | 'keep-icc',
     maxWidth: null as number | null,
     maxHeight: null as number | null,
   },
@@ -103,6 +116,20 @@ describe('settings form', () => {
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0]![0]).toMatchObject({ maxWidth: null, maxHeight: 1080 });
+  });
+
+  it('selects metadata mode and hints that EXIF/GPS is always removed', async () => {
+    const { onSave } = renderForm();
+    expect(document.body.textContent).toMatch(/EXIF.*GPS.*always removed/i);
+
+    const trigger = screen.getByRole('combobox', { name: /metadata/i });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const keepIccOption = await screen.findByRole('option', { name: /keep icc/i });
+    fireEvent.pointerUp(keepIccOption);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]![0]).toMatchObject({ metadata: 'keep-icc' });
   });
 });
 

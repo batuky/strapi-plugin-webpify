@@ -30,6 +30,7 @@ describe('settings page API', () => {
       quality: 60,
       excludedFolders: [],
       keepIfLarger: false,
+      metadata: 'strip',
       maxWidth: null,
       maxHeight: null,
     });
@@ -109,6 +110,11 @@ describe('settings page API', () => {
       { maxHeight: -1 },
       { maxHeight: 50.25 },
       { maxHeight: true },
+      { metadata: 'all' },
+      { metadata: 'keep-exif' },
+      { metadata: '' },
+      { metadata: null },
+      { metadata: true },
       { maxSyncMB: 1 },
       { heapPauseRatio: 0.8 },
       { lockTtlMs: 5000 },
@@ -134,6 +140,18 @@ describe('settings page API', () => {
     expect(reset.body.data.overridden).toEqual([]);
   });
 
+  it('stores and resets metadata mode', async () => {
+    const saved = await app.admin.put(URL_, { metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.metadata).toBe('keep-icc');
+    expect(saved.body.data.overridden).toEqual(['metadata']);
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings.metadata).toBe('strip');
+    expect(reset.body.data.overridden).toEqual([]);
+  });
+
   it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
     expect(app.strapi.server.httpServer.listening).toBe(true);
     const responses = await Promise.all([
@@ -149,6 +167,7 @@ describe('config validation', () => {
     await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
     await expect(bootApp({ webpify: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/i);
     await expect(bootApp({ webpify: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/i);
+    await expect(bootApp({ webpify: { metadata: 'all' } })).rejects.toThrow(/metadata/i);
     await expect(bootApp({ webpify: { heapPauseRatio: 0.5, heapResumeRatio: 0.6 } })).rejects.toThrow(/heapResumeRatio/i);
   });
 });

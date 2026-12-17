@@ -58,6 +58,19 @@ vi.mock('@strapi/design-system', () => ({
       React.createElement('input', { id: name, name, type: 'checkbox', checked, onChange }),
       hint ? React.createElement('p', null, hint) : null,
     ),
+  SingleSelect: ({ name, label, hint, value, onChange, children }: any) =>
+    React.createElement(
+      'div',
+      null,
+      React.createElement('label', { htmlFor: name }, label),
+      React.createElement(
+        'select',
+        { id: name, name, value, onChange: (e: any) => onChange(e.target.value) },
+        children,
+      ),
+      hint ? React.createElement('p', null, hint) : null,
+    ),
+  SingleSelectOption: ({ value, children }: any) => React.createElement('option', { value }, children),
   Typography: ({ children }: any) => React.createElement('p', null, children),
 }));
 
@@ -78,6 +91,7 @@ const makeView = (overrides: Record<string, unknown> = {}) => ({
     quality: 80,
     excludedFolders: [],
     keepIfLarger: false,
+    metadata: 'strip',
     maxWidth: null,
     maxHeight: null,
     ...overrides,
@@ -87,6 +101,7 @@ const makeView = (overrides: Record<string, unknown> = {}) => ({
     quality: 80,
     excludedFolders: [],
     keepIfLarger: false,
+    metadata: 'strip',
     maxWidth: null,
     maxHeight: null,
   },
@@ -182,6 +197,35 @@ describe('SettingsPage (v4)', () => {
     expect(mockPut).toHaveBeenCalledWith(
       '/webpify/settings',
       expect.objectContaining({ maxWidth: null, maxHeight: 1080 }),
+    );
+  });
+
+  it('selects metadata mode and hints that EXIF/GPS is always removed', async () => {
+    mockGet.mockResolvedValueOnce({ data: { data: makeView() } });
+    mockPut.mockResolvedValueOnce({ data: { data: makeView({ metadata: 'keep-icc' }) } });
+
+    await renderPage();
+
+    const select = container.querySelector('select[name="metadata"]') as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe('strip');
+    expect(container.textContent).toMatch(/EXIF.*GPS.*always removed/i);
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(select, 'keep-icc');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Save')!;
+    await act(async () => {
+      saveBtn.click();
+    });
+    await flush();
+
+    expect(mockPut).toHaveBeenCalledWith(
+      '/webpify/settings',
+      expect.objectContaining({ metadata: 'keep-icc' }),
     );
   });
 });

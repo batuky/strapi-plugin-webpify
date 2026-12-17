@@ -1,9 +1,13 @@
+import type { MetadataMode } from '@strapi-plugin-webpify/core';
+
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
   /** Folder ids or names. A folder is excluded together with its subfolders. */
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  /** Metadata handling: 'strip' drops all metadata; 'keep-icc' keeps only the ICC profile. */
+  metadata: MetadataMode;
   /** Optional maximum output dimensions in pixels (null = unset). */
   maxWidth: number | null;
   maxHeight: number | null;
@@ -32,6 +36,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   quality: 80,
   excludedFolders: [],
   keepIfLarger: false,
+  metadata: 'strip',
   maxWidth: null,
   maxHeight: null,
   maxSyncMB: 10,
@@ -52,6 +57,7 @@ const STORE_OVERRIDABLE = [
   'quality',
   'excludedFolders',
   'keepIfLarger',
+  'metadata',
   'maxWidth',
   'maxHeight',
 ] as const;
@@ -90,6 +96,10 @@ export function validateSettings(input: Record<string, unknown>): string[] {
   const ef = input.excludedFolders;
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
     errors.push('excludedFolders must be an array of folder ids or names');
+  }
+  const md = input.metadata;
+  if (md !== undefined && md !== 'strip' && md !== 'keep-icc') {
+    errors.push("metadata must be 'strip' or 'keep-icc'");
   }
   for (const k of ['maxWidth', 'maxHeight']) {
     const v = input[k];
@@ -134,6 +144,7 @@ const pickAdmin = (s: WebpifySettings): AdminSettings => ({
   quality: s.quality,
   excludedFolders: s.excludedFolders,
   keepIfLarger: s.keepIfLarger,
+  metadata: s.metadata,
   maxWidth: s.maxWidth,
   maxHeight: s.maxHeight,
 });

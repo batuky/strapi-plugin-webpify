@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type TestApp } from './helpers/app';
-import { imageInfo, makeGif, makeJpeg, makeNoisePng, makeTinyPng, sniffFormat } from './helpers/images';
+import { imageInfo, makeGif, makeJpeg, makeNoisePng, makeTinyPng, readIccExifFixture, sniffFormat } from './helpers/images';
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const ARTICLE = 'api::article.article';
@@ -57,7 +57,7 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
   const copyOf = async (name: string) =>
     (
       await t.strapi.db.query('plugin::upload.file').findMany({
-        where: { name: name.replace(/\.png$/, '.webp') },
+        where: { name: name.replace(/\.(png|jpe?g)$/i, '.webp') },
       })
     )[0];
 
@@ -432,6 +432,45 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
         const origInfo = await imageInfo(t.readStored(refreshedOrig.url));
         expect(origInfo.width).toBe(400);
         expect(origInfo.height).toBe(200);
+      } finally {
+        await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
+      }
+    });
+
+    it('keeps ICC profile and drops EXIF/GPS in bulk conversion when metadata is keep-icc, leaving Original unchanged', async () => {
+      const fixture = readIccExifFixture();
+      const inputInfo = await imageInfo(fixture);
+      const uploadService = t.strapi.plugin('upload').service('upload');
+      const prevUploadSettings = await uploadService.getSettings();
+      await uploadService.setSettings({ ...prevUploadSettings, sizeOptimization: false, autoOrientation: false });
+      const res = await t.upload(fixture, { filename: 'icc-bulk.jpg', contentType: 'image/jpeg' });
+      expect(res.status).toBe(200);
+      const orig = res.body[0];
+      await uploadService.setSettings(prevUploadSettings);
+      const origBefore = await imageInfo(t.readStored(orig.url));
+      expect(origBefore.icc?.equals(inputInfo.icc!)).toBe(true);
+      expect(origBefore.exif?.length).toBeGreaterThan(0);
+
+      const saved = await t.agent
+        .put('/webpify/settings')
+        .set(auth(t.adminToken))
+        .send({ metadata: 'keep-icc' });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({ fileIds: [orig.id] });
+        expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+        const copy = await copyOf('icc-bulk.jpg');
+        expect(copy).toBeTruthy();
+        const copyInfo = await imageInfo(t.readStored(copy.url));
+        expect(copyInfo.format).toBe('webp');
+        expect(copyInfo.icc).toBeInstanceOf(Buffer);
+        expect(copyInfo.icc!.equals(inputInfo.icc!)).toBe(true);
+        expect(copyInfo.exif).toBeUndefined();
+
+        const origInfo = await imageInfo(t.readStored(orig.url));
+        expect(origInfo.icc?.equals(inputInfo.icc!)).toBe(true);
+        expect(origInfo.exif?.length).toBeGreaterThan(0);
       } finally {
         await t.agent.delete('/webpify/settings').set(auth(t.adminToken));
       }
