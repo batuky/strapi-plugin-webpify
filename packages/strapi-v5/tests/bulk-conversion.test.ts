@@ -442,4 +442,127 @@ describe('bulk conversion job', () => {
       await app.admin.delete('/webpify/settings');
     }
   });
+
+  describe('per-job Conversion options', () => {
+    it('rejects invalid job options with 400', async () => {
+      const f = await upload('bad-opts.png', await makePng(64, 64), 'image/png');
+      for (const options of [
+        null,
+        'fast',
+        { quality: 0 },
+        { quality: 101 },
+        { lossless: 'yes' },
+        { metadata: 'keep-all' },
+        { maxWidth: -10 },
+        { maxHeight: 0 },
+        { effort: 2 },
+        { unknownOption: true },
+      ]) {
+        const res = await app.admin.post('/webpify/jobs', { fileIds: [f.id], options });
+        expect(res.status, `expected 400 for ${JSON.stringify(options)}`).toBe(400);
+      }
+    });
+
+    it('honours job options over default settings and leaves Originals unchanged', async () => {
+      const origPng = await upload('job-opt.png', await makePng(400, 200), 'image/png');
+      const fixture = readIccExifFixture();
+      const inputInfo = await imageInfo(fixture);
+      const uploadService = app.strapi.plugin('upload').service('upload');
+      const prevUploadSettings = await uploadService.getSettings();
+      await uploadService.setSettings({ ...prevUploadSettings, sizeOptimization: false, autoOrientation: false });
+      const origJpg = await upload('job-opt-icc.jpg', fixture, 'image/jpeg');
+      await uploadService.setSettings(prevUploadSettings);
+
+      // Keep global settings at defaults (no maxWidth, lossless: false, metadata: strip),
+      // except keepIfLarger: true so lossless PNG is not skipped as larger.
+      const saved = await app.admin.put('/webpify/settings', { keepIfLarger: true });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({
+          fileIds: [origPng.id, origJpg.id],
+          options: { quality: 70, lossless: true, metadata: 'keep-icc', maxWidth: 100, maxHeight: 100 },
+        });
+        expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+        expect(job.params?.options).toEqual({
+          quality: 70,
+          lossless: true,
+          metadata: 'keep-icc',
+          maxWidth: 100,
+          maxHeight: 100,
+        });
+
+        const pngCopy = (await webpOf(origPng))!;
+        const pngCopyBuf = app.readUpload(pngCopy.url);
+        const pngCopyInfo = await imageInfo(pngCopyBuf);
+        expect(pngCopyInfo.width).toBe(100);
+        expect(pngCopyInfo.height).toBe(50);
+        expect(pngCopyBuf.includes(Buffer.from('VP8L'))).toBe(true);
+
+        // Original PNG is untouched.
+        const origPngInfo = await imageInfo(app.readUpload(origPng.url));
+        expect(origPngInfo.width).toBe(400);
+        expect(origPngInfo.height).toBe(200);
+
+        // JPEG copy keeps ICC, drops EXIF, and stays lossy.
+        const jpgCopy = (await webpOf(origJpg))!;
+        const jpgCopyBuf = app.readUpload(jpgCopy.url);
+        const jpgCopyInfo = await imageInfo(jpgCopyBuf);
+        expect(jpgCopyInfo.icc?.equals(inputInfo.icc!)).toBe(true);
+        expect(jpgCopyInfo.exif).toBeUndefined();
+        expect(jpgCopyBuf.includes(Buffer.from('VP8L'))).toBe(false);
+      } finally {
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+
+    it('keeps stored job options when settings change mid-job', async () => {
+      const first = await upload('mid-job-1.png', await makePng(400, 200), 'image/png');
+      const second = await upload('mid-job-2.png', await makePng(400, 200), 'image/png');
+      const prevHook = app.strapi.config.get('plugin::webpify.afterMigrate');
+      let changedMidJob = false;
+
+      app.strapi.config.set('plugin::webpify.afterMigrate', async (payload: any) => {
+        if (payload.pair.originalId === first.id) {
+          const res = await app.admin.put('/webpify/settings', { maxWidth: 50, maxHeight: 50 });
+          expect(res.status).toBe(200);
+          changedMidJob = true;
+        }
+        if (typeof prevHook === 'function') await prevHook(payload);
+      });
+
+      try {
+        const job = await runJob({
+          fileIds: [first.id, second.id],
+          options: { maxWidth: 120, maxHeight: 120 },
+        });
+        expect(changedMidJob).toBe(true);
+        expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+
+        const firstCopy = await imageInfo(app.readUpload((await webpOf(first))!.url));
+        const secondCopy = await imageInfo(app.readUpload((await webpOf(second))!.url));
+        expect(firstCopy.width).toBe(120);
+        expect(firstCopy.height).toBe(60);
+        expect(secondCopy.width).toBe(120);
+        expect(secondCopy.height).toBe(60);
+      } finally {
+        app.strapi.config.set('plugin::webpify.afterMigrate', prevHook);
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+
+    it('uses current settings when a job has no stored options', async () => {
+      const orig = await upload('no-opts-job.png', await makePng(400, 200), 'image/png');
+      const saved = await app.admin.put('/webpify/settings', { maxWidth: 160, maxHeight: 160 });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({ fileIds: [orig.id] });
+        expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+        const copyInfo = await imageInfo(app.readUpload((await webpOf(orig))!.url));
+        expect(copyInfo.width).toBe(160);
+        expect(copyInfo.height).toBe(80);
+      } finally {
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+  });
 });

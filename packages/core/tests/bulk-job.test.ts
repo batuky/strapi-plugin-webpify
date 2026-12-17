@@ -7,12 +7,15 @@ import {
   DEFAULT_JOB_SETTINGS,
   DEFAULT_JOB_TABLES,
   ensurePairUniqueIndex,
+  extractJobConversionOptions,
   JOB_ITEM_UID,
   JOB_UID,
   LOCK_UID,
+  mergeConversionOptions,
   normalizeMemoryProbe,
   PAIR_UID,
   resolveBulkJobTables,
+  validateConversionOptions,
   type BulkConversionJob,
   type BulkConversionJobOptions,
   type ContentTypeSchema,
@@ -232,6 +235,7 @@ describe('Bulk conversion job module', () => {
     expect(completed).toEqual({
       id: jobId,
       status: 'completed',
+      params: { source: 'test' },
       counts: { total: 3, pending: 0, done: 3, skipped: 0, failed: 0 },
       items: [
         { fileId: 10, status: 'done' },
@@ -1560,6 +1564,170 @@ describe('Bulk conversion job module', () => {
       } finally {
         await db.destroy();
       }
+    });
+  });
+
+  describe('job params and Conversion options', () => {
+    it('round-trips params through view() and passes them to processItem()', async () => {
+      const db = knex({
+        client: 'better-sqlite3',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      });
+      try {
+        await createTablesFromSchemas(db);
+        const clock = new FakeClock();
+        const seen: Array<{ fileId: number; jobId: number; params?: Record<string, unknown> }> = [];
+        const job = createBulkConversionJob({
+          knex: db,
+          tables: DEFAULT_JOB_TABLES,
+          processItem: async (fileId, jobId, params) => {
+            seen.push({ fileId, jobId, params });
+            return { status: 'done' };
+          },
+          isCandidate: () => true,
+          settings: { delayBetweenFilesMs: 0 },
+          clock,
+        });
+
+        const storedParams = {
+          all: false,
+          fileIds: [10, 11],
+          options: { quality: 65, lossless: true, metadata: 'keep-icc', maxWidth: 1200, maxHeight: null },
+        };
+        const jobId = await job.create([10, 11], storedParams);
+        const view = await waitForView(job, jobId, clock, (v) => v.status === 'completed');
+
+        expect(view.params).toEqual(storedParams);
+        expect(seen).toEqual([
+          { fileId: 10, jobId, params: storedParams },
+          { fileId: 11, jobId, params: storedParams },
+        ]);
+
+        // Legacy job with no params passes undefined and omits params on view.
+        const legacyId = await job.create([12]);
+        const legacyView = await waitForView(job, legacyId, clock, (v) => v.status === 'completed');
+        expect(legacyView.params).toBeUndefined();
+        expect(seen[2]).toEqual({ fileId: 12, jobId: legacyId, params: undefined });
+
+        await job.stop();
+      } finally {
+        await db.destroy();
+      }
+    });
+
+    it('keeps stored options across user pause/resume and pod restart', async () => {
+      const db = knex({
+        client: 'better-sqlite3',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      });
+      try {
+        await createTablesFromSchemas(db);
+        const clock = new FakeClock();
+        const seen: Array<{ pod: string; fileId: number; options: unknown }> = [];
+
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((r) => {
+          releaseFirst = r;
+        });
+
+        const podA = createBulkConversionJob({
+          knex: db,
+          tables: DEFAULT_JOB_TABLES,
+          processItem: async (fileId, _jobId, params) => {
+            seen.push({ pod: 'A', fileId, options: extractJobConversionOptions(params) });
+            if (fileId === 1) await firstGate;
+            return { status: 'done' };
+          },
+          isCandidate: () => true,
+          settings: { delayBetweenFilesMs: 0 },
+          clock,
+          ownerId: 'pod-a',
+        });
+
+        const options = { quality: 55, lossless: true, metadata: 'keep-icc' as const, maxWidth: 800, maxHeight: 600 };
+        const jobId = await podA.create([1, 2, 3], { all: false, fileIds: [1, 2, 3], options });
+        await clock.flushMicrotasks();
+
+        // Pause while item 1 is in flight, then release item 1.
+        await podA.control(jobId, 'pause');
+        releaseFirst();
+        await waitForView(podA, jobId, clock, (v) => v.status === 'paused');
+
+        // Simulate pod restart: podA stops, podB starts and resumes the paused job.
+        await podA.stop();
+
+        const podB = createBulkConversionJob({
+          knex: db,
+          tables: DEFAULT_JOB_TABLES,
+          processItem: async (fileId, _jobId, params) => {
+            seen.push({ pod: 'B', fileId, options: extractJobConversionOptions(params) });
+            return { status: 'done' };
+          },
+          isCandidate: () => true,
+          settings: { delayBetweenFilesMs: 0 },
+          clock,
+          ownerId: 'pod-b',
+        });
+
+        await podB.control(jobId, 'resume');
+        const finished = await waitForView(podB, jobId, clock, (v) => v.status === 'completed');
+
+        expect(finished.params).toEqual({ all: false, fileIds: [1, 2, 3], options });
+        expect(seen).toEqual([
+          { pod: 'A', fileId: 1, options },
+          { pod: 'B', fileId: 2, options },
+          { pod: 'B', fileId: 3, options },
+        ]);
+
+        await podB.stop();
+      } finally {
+        await db.destroy();
+      }
+    });
+
+    it('validates Conversion options and merges them over settings', () => {
+      expect(validateConversionOptions({})).toEqual([]);
+      expect(
+        validateConversionOptions({
+          quality: 75,
+          lossless: true,
+          metadata: 'keep-icc',
+          maxWidth: 1600,
+          maxHeight: null,
+        }),
+      ).toEqual([]);
+
+      expect(validateConversionOptions(null)).toHaveLength(1);
+      expect(validateConversionOptions([])).toHaveLength(1);
+      expect(validateConversionOptions({ quality: 0 })).toHaveLength(1);
+      expect(validateConversionOptions({ quality: 101 })).toHaveLength(1);
+      expect(validateConversionOptions({ quality: 80.5 })).toHaveLength(1);
+      expect(validateConversionOptions({ lossless: 'true' })).toHaveLength(1);
+      expect(validateConversionOptions({ metadata: 'keep-all' })).toHaveLength(1);
+      expect(validateConversionOptions({ maxWidth: 0 })).toHaveLength(1);
+      expect(validateConversionOptions({ maxHeight: -10 })).toHaveLength(1);
+      expect(validateConversionOptions({ effort: 2 })).toHaveLength(1);
+      expect(validateConversionOptions({ unknownKey: 1 })).toHaveLength(1);
+
+      const base = {
+        quality: 80,
+        lossless: false,
+        metadata: 'strip' as const,
+        maxWidth: 1000,
+        maxHeight: 800,
+      };
+      // Omitted options use settings.
+      expect(mergeConversionOptions(base, undefined)).toEqual(base);
+      // Explicit null clears a default dimension; omitted field falls back to settings.
+      expect(mergeConversionOptions(base, { quality: 60, maxWidth: null })).toEqual({
+        quality: 60,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: null,
+        maxHeight: 800,
+      });
     });
   });
 });

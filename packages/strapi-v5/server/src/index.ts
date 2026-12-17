@@ -1,4 +1,9 @@
-import { ensurePairUniqueIndex, type BulkConversionJob } from '@strapi-plugin-webpify/core';
+import {
+  ensurePairUniqueIndex,
+  pickConversionOptions,
+  validateConversionOptions,
+  type BulkConversionJob,
+} from '@strapi-plugin-webpify/core';
 import { createBulkJob } from './bulk';
 import { allCandidateIds, listCandidates, parseFilter, parsePage } from './candidates';
 import { contentTypes } from './content-types';
@@ -66,12 +71,19 @@ export default {
           const fileIds = body.fileIds;
           const validIds = Array.isArray(fileIds) && fileIds.every((n: unknown) => Number.isInteger(n));
           if (body.all !== true && !validIds) return ctx.badRequest('Provide fileIds (integers) or all: true');
+          let options: Record<string, unknown> | undefined;
+          if (body.options !== undefined) {
+            const errors = validateConversionOptions(body.options);
+            if (errors.length) return ctx.badRequest('Invalid conversion options', { errors });
+            options = pickConversionOptions(body.options) as Record<string, unknown>;
+          }
           const filter = parseFilter(body.filter ?? {});
           const ids = body.all === true ? await allCandidateIds(strapi, filter) : (fileIds as number[]);
           const id = await bulk().create(ids, {
             all: body.all === true,
             fileIds: validIds ? fileIds : undefined,
             filter,
+            ...(options !== undefined ? { options } : {}),
           });
           ctx.status = 202;
           ctx.body = { data: await bulk().view(id) };

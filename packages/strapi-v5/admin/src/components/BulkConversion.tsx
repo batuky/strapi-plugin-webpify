@@ -1,7 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, Checkbox, Flex, NumberInput, SingleSelect, SingleSelectOption, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
+import {
+  Box,
+  Button,
+  Checkbox,
+  Dialog,
+  Field,
+  Flex,
+  NumberInput,
+  SingleSelect,
+  SingleSelectOption,
+  Table,
+  Tbody,
+  Td,
+  Th,
+  Thead,
+  Toggle,
+  Tr,
+  Typography,
+} from '@strapi/design-system';
 import { getTranslation } from '../pluginId';
+import type { MetadataMode } from './SettingsForm';
+
+export interface BulkConversionOptions {
+  quality: number;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
+}
+
+const DEFAULT_CONVERSION_OPTIONS: BulkConversionOptions = {
+  quality: 80,
+  lossless: false,
+  metadata: 'strip',
+  maxWidth: null,
+  maxHeight: null,
+};
 
 export interface Candidate {
   id: number;
@@ -34,7 +69,13 @@ export interface BulkApi {
     meta: { pagination: { page: number; pageCount: number; total: number } };
   }>;
   jobs?(): Promise<JobView[]>;
-  start(body: { fileIds?: number[]; all?: boolean; filter?: Omit<CandidateQuery, 'page' | 'pageSize'> }): Promise<JobView>;
+  defaults?(): Promise<Partial<BulkConversionOptions>>;
+  start(body: {
+    fileIds?: number[];
+    all?: boolean;
+    filter?: Omit<CandidateQuery, 'page' | 'pageSize'>;
+    options?: BulkConversionOptions;
+  }): Promise<JobView>;
   job(id: number): Promise<JobView>;
   pause(id: number): Promise<JobView>;
   resume(id: number): Promise<JobView>;
@@ -65,6 +106,14 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   const [allMatching, setAllMatching] = useState(false);
   const [job, setJob] = useState<JobView | null>(null);
   const [error, setError] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [optQuality, setOptQuality] = useState<number | undefined>(DEFAULT_CONVERSION_OPTIONS.quality);
+  const [optLossless, setOptLossless] = useState<boolean>(DEFAULT_CONVERSION_OPTIONS.lossless);
+  const [optMetadata, setOptMetadata] = useState<MetadataMode>(DEFAULT_CONVERSION_OPTIONS.metadata);
+  const [optMaxWidth, setOptMaxWidth] = useState<number | undefined>(undefined);
+  const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
+  const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
   const timer = useRef<ReturnType<typeof setTimeout>>();
 
   const filter = { folder, mime: mime || undefined, minSize, maxSize };
@@ -145,15 +194,47 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
     }
   };
 
-  const start = async () => {
+  const openStartDialog = async () => {
+    let base: Partial<BulkConversionOptions> = {};
+    if (api.defaults) {
+      try {
+        base = (await api.defaults()) ?? {};
+      } catch {
+        base = {};
+      }
+    }
+    const q = base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality;
+    setFallbackQuality(q);
+    setOptQuality(q);
+    setOptLossless(base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless);
+    setOptMetadata(base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata);
+    setOptMaxWidth(base.maxWidth ?? undefined);
+    setOptMaxHeight(base.maxHeight ?? undefined);
+    setStartOpen(true);
+  };
+
+  const confirmStart = async () => {
+    setStarting(true);
     try {
-      const view = await api.start(allMatching ? { all: true, filter } : { fileIds: [...selected] });
+      const options: BulkConversionOptions = {
+        quality: optQuality ?? fallbackQuality,
+        lossless: optLossless,
+        metadata: optMetadata,
+        maxWidth: optMaxWidth ?? null,
+        maxHeight: optMaxHeight ?? null,
+      };
+      const payload = allMatching ? { all: true, filter, options } : { fileIds: [...selected], options };
+      const view = await api.start(payload);
+      setStartOpen(false);
       setJob(view);
       setSelected(new Set());
       setAllMatching(false);
       follow(view.id);
     } catch {
       setError(true);
+      setStartOpen(false);
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -284,7 +365,7 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
           >
             {t('bulk.selectAll', { total: pagination.total })}
           </Button>
-          <Button disabled={!canConvert || running || count === 0} onClick={() => void start()}>
+          <Button disabled={!canConvert || running || count === 0} onClick={() => void openStartDialog()}>
             {t('bulk.start')}
           </Button>
         </Flex>
@@ -339,6 +420,69 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
           {t('bulk.next')}
         </Button>
       </Flex>
+
+      <Dialog.Root open={startOpen} onOpenChange={setStartOpen}>
+        <Dialog.Content>
+          <Dialog.Header>{t('bulk.startDialog.title')}</Dialog.Header>
+          <Dialog.Body>
+            <Flex direction="column" alignItems="stretch" gap={4}>
+              <Dialog.Description>{t('bulk.startDialog.description', { count })}</Dialog.Description>
+              <Field.Root name="bulkQuality" hint={t('settings.quality.hint')}>
+                <Field.Label>{t('settings.quality')}</Field.Label>
+                <NumberInput value={optQuality} onValueChange={setOptQuality} />
+                <Field.Hint />
+              </Field.Root>
+              <Field.Root name="bulkLossless" hint={t('settings.lossless.hint')}>
+                <Field.Label>{t('settings.lossless')}</Field.Label>
+                <Toggle checked={optLossless} onChange={(e: any) => setOptLossless(e.target.checked)} />
+                <Field.Hint />
+              </Field.Root>
+              <Field.Root name="bulkMetadata" hint={t('settings.metadata.hint')}>
+                <Field.Label>{t('settings.metadata')}</Field.Label>
+                <SingleSelect
+                  value={optMetadata}
+                  onChange={(v: string | number) => setOptMetadata(String(v) as MetadataMode)}
+                >
+                  <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+                  <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+                </SingleSelect>
+                <Field.Hint />
+              </Field.Root>
+              <Flex direction="column" alignItems="stretch" gap={2}>
+                <Flex gap={4}>
+                  <Box flex="1">
+                    <Field.Root name="bulkMaxWidth">
+                      <Field.Label>{t('settings.maxWidth')}</Field.Label>
+                      <NumberInput value={optMaxWidth} onValueChange={setOptMaxWidth} />
+                    </Field.Root>
+                  </Box>
+                  <Box flex="1">
+                    <Field.Root name="bulkMaxHeight">
+                      <Field.Label>{t('settings.maxHeight')}</Field.Label>
+                      <NumberInput value={optMaxHeight} onValueChange={setOptMaxHeight} />
+                    </Field.Root>
+                  </Box>
+                </Flex>
+                <Typography variant="pi" textColor="neutral600">
+                  {t('bulk.startDialog.maxDimensions.hint')}
+                </Typography>
+              </Flex>
+            </Flex>
+          </Dialog.Body>
+          <Dialog.Footer>
+            <Dialog.Cancel>
+              <Button variant="tertiary" disabled={starting} onClick={() => setStartOpen(false)}>
+                {t('bulk.startDialog.cancel')}
+              </Button>
+            </Dialog.Cancel>
+            <Dialog.Action>
+              <Button disabled={starting} loading={starting} onClick={() => void confirmStart()}>
+                {t('bulk.startDialog.confirm')}
+              </Button>
+            </Dialog.Action>
+          </Dialog.Footer>
+        </Dialog.Content>
+      </Dialog.Root>
     </Flex>
   );
 }
