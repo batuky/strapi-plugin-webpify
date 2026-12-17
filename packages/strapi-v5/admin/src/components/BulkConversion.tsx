@@ -21,6 +21,12 @@ import {
 } from '@strapi/design-system';
 import { getTranslation } from '../pluginId';
 import type { MetadataMode } from './SettingsForm';
+import {
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonOptions,
+  type ComparisonPreviewResult,
+} from './comparison-dialog';
 
 export interface BulkConversionOptions {
   quality: number;
@@ -70,6 +76,7 @@ export interface BulkApi {
   }>;
   jobs?(): Promise<JobView[]>;
   defaults?(): Promise<Partial<BulkConversionOptions>>;
+  preview?(body: { fileId: number } & ComparisonOptions): Promise<ComparisonPreviewResult>;
   start(body: {
     fileIds?: number[];
     all?: boolean;
@@ -115,6 +122,13 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
   const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
   const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  /**
+   * Conversion options edited in the Candidate Comparison dialog are retained
+   * for the session so they pre-fill subsequent Comparison dialogs and the
+   * Bulk conversion start dialog (overriding settings defaults until a job starts).
+   */
+  const triedOptionsRef = useRef<BulkConversionOptions | null>(null);
+  const comparisonRef = useRef<ComparisonDialogHandle | null>(null);
 
   const filter = { folder, mime: mime || undefined, minSize, maxSize };
 
@@ -134,7 +148,14 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
     void load();
   }, [load]);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      comparisonRef.current?.close();
+      comparisonRef.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!api.jobs) return;
@@ -194,7 +215,10 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
     }
   };
 
-  const openStartDialog = async () => {
+  const resolveInitialOptions = async (): Promise<BulkConversionOptions> => {
+    if (triedOptionsRef.current) {
+      return { ...triedOptionsRef.current };
+    }
     let base: Partial<BulkConversionOptions> = {};
     if (api.defaults) {
       try {
@@ -203,13 +227,52 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
         base = {};
       }
     }
-    const q = base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality;
-    setFallbackQuality(q);
-    setOptQuality(q);
-    setOptLossless(base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless);
-    setOptMetadata(base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata);
-    setOptMaxWidth(base.maxWidth ?? undefined);
-    setOptMaxHeight(base.maxHeight ?? undefined);
+    return {
+      quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
+      lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
+      metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
+      maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
+      maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
+    };
+  };
+
+  const openComparison = async (candidate: Candidate) => {
+    const initial = await resolveInitialOptions();
+    comparisonRef.current?.close();
+    comparisonRef.current = openComparisonDialog({
+      fileName: candidate.name,
+      originalUrl: candidate.url,
+      options: initial,
+      renderPreview: async (opts) => {
+        if (!api.preview) throw new Error('Preview endpoint is not configured');
+        return api.preview({ fileId: candidate.id, ...opts });
+      },
+      onOptionsChange: (opts) => {
+        triedOptionsRef.current = { ...opts };
+      },
+      onClose: () => {
+        comparisonRef.current = null;
+      },
+      t: (key, values) => {
+        const mapped =
+          key === 'comparison.notice.larger'
+            ? 'comparison.bulk.notice.larger'
+            : key === 'comparison.options.maxDimensions.hint'
+              ? 'bulk.startDialog.maxDimensions.hint'
+              : key;
+        return t(mapped, values);
+      },
+    });
+  };
+
+  const openStartDialog = async () => {
+    const initial = await resolveInitialOptions();
+    setFallbackQuality(initial.quality);
+    setOptQuality(initial.quality);
+    setOptLossless(initial.lossless);
+    setOptMetadata(initial.metadata);
+    setOptMaxWidth(initial.maxWidth ?? undefined);
+    setOptMaxHeight(initial.maxHeight ?? undefined);
     setStartOpen(true);
   };
 
@@ -225,6 +288,7 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
       };
       const payload = allMatching ? { all: true, filter, options } : { fileIds: [...selected], options };
       const view = await api.start(payload);
+      triedOptionsRef.current = null;
       setStartOpen(false);
       setJob(view);
       setSelected(new Set());
@@ -374,7 +438,7 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
       {rows.length === 0 && !error ? (
         <Typography>{t('bulk.empty')}</Typography>
       ) : (
-        <Table colCount={4} rowCount={rows.length}>
+        <Table colCount={5} rowCount={rows.length}>
           <Thead>
             <Tr>
               <Th>
@@ -390,6 +454,7 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
               <Th>{t('bulk.col.name')}</Th>
               <Th>{t('bulk.col.type')}</Th>
               <Th>{t('bulk.col.size')}</Th>
+              <Th>{t('bulk.col.actions')}</Th>
             </Tr>
           </Thead>
           <Tbody>
@@ -405,6 +470,11 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
                 <Td>{r.name}</Td>
                 <Td>{r.mime}</Td>
                 <Td>{r.size} KB</Td>
+                <Td>
+                  <Button variant="tertiary" onClick={() => void openComparison(r)}>
+                    {t('comparison.open')}
+                  </Button>
+                </Td>
               </Tr>
             ))}
           </Tbody>
@@ -426,7 +496,11 @@ export function BulkConversion({ api, canConvert = true, pollMs = 1000 }: Props)
           <Dialog.Header>{t('bulk.startDialog.title')}</Dialog.Header>
           <Dialog.Body>
             <Flex direction="column" alignItems="stretch" gap={4}>
-              <Dialog.Description>{t('bulk.startDialog.description', { count })}</Dialog.Description>
+              <Dialog.Description>
+                {allMatching
+                  ? t('bulk.startDialog.descriptionAll', { count })
+                  : t('bulk.startDialog.description', { count })}
+              </Dialog.Description>
               <Field.Root name="bulkQuality" hint={t('settings.quality.hint')}>
                 <Field.Label>{t('settings.quality')}</Field.Label>
                 <NumberInput value={optQuality} onValueChange={setOptQuality} />

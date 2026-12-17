@@ -27,6 +27,9 @@ export function BulkPage() {
       async defaults() {
         return (await get(`${BASE}/upload-defaults`)).data.data;
       },
+      async preview(body) {
+        return (await post(`${BASE}/preview`, body)).data.data;
+      },
       async start(body) {
         return (await post(`${BASE}/jobs`, body)).data.data;
       },

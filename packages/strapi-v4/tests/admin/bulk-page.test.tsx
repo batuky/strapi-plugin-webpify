@@ -106,8 +106,8 @@ const flush = async () => {
 };
 
 const sampleCandidates = [
-  { id: 1, name: 'hero.png', mime: 'image/png', size: 120, folderPath: '/' },
-  { id: 2, name: 'photo.jpg', mime: 'image/jpeg', size: 80, folderPath: '/' },
+  { id: 1, name: 'hero.png', mime: 'image/png', size: 120, url: '/uploads/hero.png', folderPath: '/' },
+  { id: 2, name: 'photo.jpg', mime: 'image/jpeg', size: 80, url: '/uploads/photo.jpg', folderPath: '/' },
 ];
 
 describe('BulkPage start dialog (v4 admin jsdom)', () => {
@@ -272,5 +272,233 @@ describe('BulkPage start dialog (v4 admin jsdom)', () => {
         maxHeight: 900,
       },
     });
+  });
+
+  it('opens the Comparison dialog for a Candidate in id mode with tabs, zoom, stats and notices', async () => {
+    const convertedResult = {
+      status: 'converted' as const,
+      image: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+      mime: 'image/webp' as const,
+      originalBytes: 100_000,
+      outputBytes: 40_000,
+      width: 800,
+      height: 600,
+      mode: 'lossy' as const,
+      quality: 74,
+      skipReason: null,
+    };
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === '/webpify/preview') return { data: { data: convertedResult } };
+      return { data: { data: { id: 9, status: 'queued' } } };
+    });
+
+    await renderPage();
+
+    const compareButtons = Array.from(container.querySelectorAll('button')).filter((b) =>
+      /^compare$/i.test(b.textContent ?? ''),
+    );
+    expect(compareButtons).toHaveLength(2);
+
+    await act(async () => {
+      compareButtons[0]!.click();
+    });
+    await flush();
+
+    expect(mockPost).toHaveBeenCalledWith('/webpify/preview', {
+      fileId: 1,
+      quality: 74,
+      lossless: true,
+      metadata: 'keep-icc',
+      maxWidth: 1400,
+      maxHeight: 900,
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+    expect(dialog).toBeTruthy();
+
+    // Slider tab is active by default and stats are rendered.
+    const sliderTab = dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="slider"]')!;
+    const sideTab = dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-tab="side-by-side"]')!;
+    expect(sliderTab.getAttribute('aria-selected')).toBe('true');
+    expect(sideTab.getAttribute('aria-selected')).toBe('false');
+    const stats = dialog.querySelector<HTMLElement>('[data-webpify-comparison-stats]')!;
+    expect(stats.textContent).toContain('-60%');
+    expect(stats.textContent).toContain('800 × 600');
+    expect(stats.textContent).toMatch(/Lossy.*74/i);
+
+    // Switch to side-by-side and test zoom levels.
+    sideTab.click();
+    expect(sideTab.getAttribute('aria-selected')).toBe('true');
+    expect(dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="side-by-side"]')!.hidden).toBe(false);
+    expect(dialog.querySelector<HTMLElement>('[data-webpify-comparison-view="slider"]')!.hidden).toBe(true);
+
+    const imgs = () => Array.from(dialog.querySelectorAll<HTMLImageElement>('[data-webpify-comparison-img]'));
+    expect(imgs().every((img) => img.getAttribute('data-zoom') === 'fit')).toBe(true);
+    dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-zoom="100"]')!.click();
+    expect(imgs().every((img) => img.getAttribute('data-zoom') === '100')).toBe(true);
+    dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-zoom="200"]')!.click();
+    expect(imgs().every((img) => img.getAttribute('data-zoom') === '200')).toBe(true);
+
+    dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-close]')!.click();
+    expect(document.querySelector('[data-webpify-comparison]')).toBeNull();
+
+    // Larger notice.
+    mockPost.mockResolvedValueOnce({
+      data: {
+        data: {
+          status: 'skipped',
+          image: null,
+          mime: null,
+          originalBytes: 12_000,
+          outputBytes: null,
+          width: null,
+          height: null,
+          mode: 'lossy',
+          quality: 74,
+          skipReason: 'larger',
+        },
+      },
+    });
+    await act(async () => {
+      compareButtons[1]!.click();
+    });
+    await flush();
+    let notice = document.querySelector<HTMLElement>('[data-webpify-comparison-notice]')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toMatch(/larger/i);
+    document.querySelector<HTMLButtonElement>('[data-webpify-comparison-close]')!.click();
+
+    // Threshold notice.
+    mockPost.mockResolvedValueOnce({
+      data: {
+        data: {
+          status: 'skipped',
+          image: null,
+          mime: null,
+          originalBytes: 50_000_000,
+          outputBytes: null,
+          width: null,
+          height: null,
+          mode: 'lossy',
+          quality: 74,
+          skipReason: 'threshold',
+        },
+      },
+    });
+    await act(async () => {
+      compareButtons[1]!.click();
+    });
+    await flush();
+    notice = document.querySelector<HTMLElement>('[data-webpify-comparison-notice]')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toMatch(/limit/i);
+    document.querySelector<HTMLButtonElement>('[data-webpify-comparison-close]')!.click();
+  });
+
+  it('carries options edited in the Comparison dialog into the start dialog and uses "all" copy for Convert all', async () => {
+    vi.useFakeTimers();
+    try {
+      mockPost.mockImplementation(async (url: string) => {
+        if (url === '/webpify/preview') {
+          return {
+            data: {
+              data: {
+                status: 'converted',
+                image: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+                mime: 'image/webp',
+                originalBytes: 100_000,
+                outputBytes: 35_000,
+                width: 640,
+                height: 480,
+                mode: 'lossy',
+                quality: 66,
+                skipReason: null,
+              },
+            },
+          };
+        }
+        return { data: { data: { id: 9, status: 'queued' } } };
+      });
+
+      await renderPage();
+
+      const compareBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /^compare$/i.test(b.textContent ?? ''),
+      )!;
+      await act(async () => {
+        compareBtn.click();
+      });
+      await flush();
+
+      const dialog = document.querySelector<HTMLElement>('[data-webpify-comparison]')!;
+      const qInput = dialog.querySelector<HTMLInputElement>('[data-webpify-comparison-quality]')!;
+      qInput.value = '66';
+      qInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const lInput = dialog.querySelector<HTMLInputElement>('[data-webpify-comparison-lossless]')!;
+      lInput.checked = false;
+      lInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const mSelect = dialog.querySelector<HTMLSelectElement>('[data-webpify-comparison-metadata]')!;
+      mSelect.value = 'strip';
+      mSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const mwInput = dialog.querySelector<HTMLInputElement>('[data-webpify-comparison-max-width]')!;
+      mwInput.value = '1024';
+      mwInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const mhInput = dialog.querySelector<HTMLInputElement>('[data-webpify-comparison-max-height]')!;
+      mhInput.value = '';
+      mhInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      await flush();
+
+      expect(mockPost).toHaveBeenCalledWith('/webpify/preview', {
+        fileId: 1,
+        quality: 66,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: 1024,
+        maxHeight: null,
+      });
+
+      dialog.querySelector<HTMLButtonElement>('[data-webpify-comparison-close]')!.click();
+
+      // Open Convert all start dialog -> pre-filled with options edited in Comparison and uses "all" copy.
+      await act(async () => {
+        buttonByText(/convert all/i)!.click();
+      });
+      await flush();
+
+      const startDialog = container.querySelector('[role="dialog"]')!;
+      expect(startDialog.textContent).toMatch(/convert all 2 matching/i);
+      expect((startDialog.querySelector('input[name="bulkQuality"]') as HTMLInputElement).value).toBe('66');
+      expect((startDialog.querySelector('input[name="bulkLossless"]') as HTMLInputElement).checked).toBe(false);
+      expect((startDialog.querySelector('select[name="bulkMetadata"]') as HTMLSelectElement).value).toBe('strip');
+      expect((startDialog.querySelector('input[name="bulkMaxWidth"]') as HTMLInputElement).value).toBe('1024');
+      expect((startDialog.querySelector('input[name="bulkMaxHeight"]') as HTMLInputElement).value).toBe('');
+
+      await act(async () => {
+        buttonByText(/start conversion/i)!.click();
+      });
+      await flush();
+
+      expect(mockPost).toHaveBeenCalledWith('/webpify/jobs', {
+        all: true,
+        filters: { type: undefined, folder: undefined, minSize: undefined, maxSize: undefined },
+        options: {
+          quality: 66,
+          lossless: false,
+          metadata: 'strip',
+          maxWidth: 1024,
+          maxHeight: null,
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

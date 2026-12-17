@@ -27,12 +27,19 @@ import {
 import { CheckPagePermissions, useFetchClient, useNotification, useRBAC } from '@strapi/helper-plugin';
 import { PERMISSIONS, getTrad } from '../pluginId';
 import PairsView from '../components/PairsView';
+import {
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonOptions,
+  type ComparisonPreviewResult,
+} from '../components/comparison-dialog';
 
 interface Candidate {
   id: number;
   name: string;
   mime: string;
   size: number;
+  url?: string;
   folderPath: string;
 }
 
@@ -99,6 +106,13 @@ const Page = () => {
   const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
   const [fallbackQuality, setFallbackQuality] = useState<number>(DEFAULT_CONVERSION_OPTIONS.quality);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  /**
+   * Conversion options edited in the Candidate Comparison dialog are retained
+   * for the session so they pre-fill subsequent Comparison dialogs and the
+   * Bulk conversion start dialog (overriding settings defaults until a job starts).
+   */
+  const triedOptionsRef = useRef<ConversionOptions | null>(null);
+  const comparisonRef = useRef<ComparisonDialogHandle | null>(null);
 
   const filters = { type: type || undefined, folder, minSize, maxSize };
 
@@ -152,10 +166,15 @@ const Page = () => {
     return () => {
       active = false;
       clearTimeout(timer.current);
+      comparisonRef.current?.close();
+      comparisonRef.current = null;
     };
   }, [get, poll]);
 
-  const openStartDialog = async (target: 'selected' | 'all') => {
+  const resolveInitialOptions = async (): Promise<ConversionOptions> => {
+    if (triedOptionsRef.current) {
+      return { ...triedOptionsRef.current };
+    }
     let base: Partial<ConversionOptions> = {};
     try {
       const res = await get('/webpify/upload-defaults');
@@ -163,13 +182,52 @@ const Page = () => {
     } catch {
       base = {};
     }
-    const q = base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality;
-    setFallbackQuality(q);
-    setOptQuality(q);
-    setOptLossless(base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless);
-    setOptMetadata(base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata);
-    setOptMaxWidth(base.maxWidth ?? undefined);
-    setOptMaxHeight(base.maxHeight ?? undefined);
+    return {
+      quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
+      lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
+      metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
+      maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
+      maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
+    };
+  };
+
+  const openComparison = async (candidate: Candidate) => {
+    const initial = await resolveInitialOptions();
+    comparisonRef.current?.close();
+    comparisonRef.current = openComparisonDialog({
+      fileName: candidate.name,
+      originalUrl: candidate.url ?? '',
+      options: initial,
+      renderPreview: async (opts: ComparisonOptions): Promise<ComparisonPreviewResult> => {
+        const res = await post('/webpify/preview', { fileId: candidate.id, ...opts });
+        return res.data.data;
+      },
+      onOptionsChange: (opts) => {
+        triedOptionsRef.current = { ...opts };
+      },
+      onClose: () => {
+        comparisonRef.current = null;
+      },
+      t: (key, values) => {
+        const mapped =
+          key === 'comparison.notice.larger'
+            ? 'comparison.bulk.notice.larger'
+            : key === 'comparison.options.maxDimensions.hint'
+              ? 'bulk.startDialog.maxDimensions.hint'
+              : key;
+        return t(mapped, values);
+      },
+    });
+  };
+
+  const openStartDialog = async (target: 'selected' | 'all') => {
+    const initial = await resolveInitialOptions();
+    setFallbackQuality(initial.quality);
+    setOptQuality(initial.quality);
+    setOptLossless(initial.lossless);
+    setOptMetadata(initial.metadata);
+    setOptMaxWidth(initial.maxWidth ?? undefined);
+    setOptMaxHeight(initial.maxHeight ?? undefined);
     setStartTarget(target);
   };
 
@@ -196,6 +254,7 @@ const Page = () => {
   const start = async (body: Record<string, unknown>) => {
     try {
       const res = await post('/webpify/jobs', body);
+      triedOptionsRef.current = null;
       setSelected(new Set());
       const createdId: number = res.data.data.id;
       setJob({
@@ -372,13 +431,14 @@ const Page = () => {
             </Box>
           )}
 
-          <Table colCount={4} rowCount={rows.length}>
+          <Table colCount={5} rowCount={rows.length}>
             <Thead>
               <Tr>
                 <Th />
                 <Th>{t('bulk.col.name')}</Th>
                 <Th>{t('bulk.col.type')}</Th>
                 <Th>{t('bulk.col.size')}</Th>
+                <Th>{t('bulk.col.actions')}</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -390,6 +450,11 @@ const Page = () => {
                   <Td>{f.name}</Td>
                   <Td>{f.mime}</Td>
                   <Td>{f.size} kB</Td>
+                  <Td>
+                    <Button variant="tertiary" onClick={() => void openComparison(f)}>
+                      {t('comparison.open')}
+                    </Button>
+                  </Td>
                 </Tr>
               ))}
             </Tbody>
@@ -420,9 +485,9 @@ const Page = () => {
           <ModalBody>
             <Flex direction="column" alignItems="stretch" gap={4}>
               <Typography>
-                {t('bulk.startDialog.description', {
-                  count: startTarget === 'all' ? total : selected.size,
-                })}
+                {startTarget === 'all'
+                  ? t('bulk.startDialog.descriptionAll', { count: total })
+                  : t('bulk.startDialog.description', { count: selected.size })}
               </Typography>
               <NumberInput
                 name="bulkQuality"
