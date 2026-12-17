@@ -57,10 +57,22 @@ describe('settings page API', () => {
     expect(res.body.data).toEqual({
       convertOnUpload: true,
       quality: 60,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
       excludedFolders: [],
     });
-    expect(Object.keys(res.body.data).sort()).toEqual(['convertOnUpload', 'excludedFolders', 'quality']);
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|heapPause|concurrency/);
+    expect(Object.keys(res.body.data).sort()).toEqual([
+      'convertOnUpload',
+      'excludedFolders',
+      'lossless',
+      'maxHeight',
+      'maxWidth',
+      'metadata',
+      'quality',
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|heapPause|concurrency|effort/);
 
     const denied = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
     expect((await denied.get('/webpify/upload-defaults')).status).toBe(403);

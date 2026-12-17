@@ -36,6 +36,11 @@ async function loadDefaults(): Promise<UploadDefaults> {
   return {
     convertOnUpload: !!s.convertOnUpload,
     quality: Number(s.quality),
+    lossless: !!s.lossless,
+    metadata: s.metadata === 'keep-icc' ? 'keep-icc' : 'strip',
+    maxWidth: typeof s.maxWidth === 'number' && Number.isInteger(s.maxWidth) && s.maxWidth >= 1 ? s.maxWidth : null,
+    maxHeight:
+      typeof s.maxHeight === 'number' && Number.isInteger(s.maxHeight) && s.maxHeight >= 1 ? s.maxHeight : null,
     excludedFolders: (s.excludedFolders ?? []).map(String),
   };
 }

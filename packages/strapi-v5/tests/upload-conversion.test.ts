@@ -136,4 +136,86 @@ describe('upload-time conversion (defaults)', () => {
       await app.admin.delete('/webpify/settings');
     }
   });
+
+  it('applies per-upload fileInfo.webpify overrides for maxWidth/maxHeight, lossless, and metadata', async () => {
+    const resizedRes = await app.admin.upload({
+      buffer: await makePng(400, 200),
+      filename: 'per-upload-resize.png',
+      contentType: 'image/png',
+      fileInfo: { webpify: { convert: true, maxWidth: 120, maxHeight: 120 } },
+    });
+    expect(resizedRes.status, JSON.stringify(resizedRes.body)).toBeLessThan(300);
+    const resized = (await app.files()).find((f) => f.name === 'per-upload-resize.webp')!;
+    expect(resized.width).toBe(120);
+    expect(resized.height).toBe(60);
+
+    const saved = await app.admin.put('/webpify/settings', { keepIfLarger: true });
+    expect(saved.status).toBe(200);
+    try {
+      const losslessRes = await app.admin.upload({
+        buffer: await makePng(128, 128),
+        filename: 'per-upload-lossless.png',
+        contentType: 'image/png',
+        fileInfo: { webpify: { convert: true, lossless: true } },
+      });
+      expect(losslessRes.status, JSON.stringify(losslessRes.body)).toBeLessThan(300);
+      const losslessFile = (await app.files()).find((f) => f.name === 'per-upload-lossless.webp')!;
+      expect(app.readUpload(losslessFile.url).includes(Buffer.from('VP8L'))).toBe(true);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+
+    const fixture = readIccExifFixture();
+    const inputInfo = await imageInfo(fixture);
+    const iccRes = await app.admin.upload({
+      buffer: fixture,
+      filename: 'per-upload-icc.jpg',
+      contentType: 'image/jpeg',
+      fileInfo: { webpify: { convert: true, metadata: 'keep-icc' } },
+    });
+    expect(iccRes.status, JSON.stringify(iccRes.body)).toBeLessThan(300);
+    const iccFile = (await app.files()).find((f) => f.name === 'per-upload-icc.webp')!;
+    const iccInfo = await imageInfo(app.readUpload(iccFile.url));
+    expect(iccInfo.icc).toBeInstanceOf(Buffer);
+    expect(iccInfo.icc!.equals(inputInfo.icc!)).toBe(true);
+    expect(iccInfo.exif).toBeUndefined();
+  });
+
+  it('falls back to resolved settings when per-upload fields are invalid, while honouring explicit null maxWidth', async () => {
+    const saved = await app.admin.put('/webpify/settings', { maxWidth: 100, metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    try {
+      const invalidRes = await app.admin.upload({
+        buffer: await makePng(400, 200),
+        filename: 'per-upload-invalid.png',
+        contentType: 'image/png',
+        fileInfo: {
+          webpify: {
+            convert: true,
+            maxWidth: -50,
+            maxHeight: 'tall',
+            lossless: 'yes',
+            metadata: 'keep-all',
+          },
+        },
+      });
+      expect(invalidRes.status, JSON.stringify(invalidRes.body)).toBeLessThan(300);
+      const fallbackFile = (await app.files()).find((f) => f.name === 'per-upload-invalid.webp')!;
+      expect(fallbackFile.width).toBe(100);
+      expect(fallbackFile.height).toBe(50);
+
+      const clearedRes = await app.admin.upload({
+        buffer: await makePng(400, 200),
+        filename: 'per-upload-null-max.png',
+        contentType: 'image/png',
+        fileInfo: { webpify: { convert: true, maxWidth: null, maxHeight: null } },
+      });
+      expect(clearedRes.status, JSON.stringify(clearedRes.body)).toBeLessThan(300);
+      const clearedFile = (await app.files()).find((f) => f.name === 'per-upload-null-max.webp')!;
+      expect(clearedFile.width).toBe(400);
+      expect(clearedFile.height).toBe(200);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
 });
