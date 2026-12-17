@@ -19,6 +19,13 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
+/** Temp filepaths of WebP copies already encoded by bulk conversion (skip Strapi's re-encode). */
+const passthroughPaths = new Set<string>();
+export function markPassthroughUpload(filepath: string): () => void {
+  passthroughPaths.add(filepath);
+  return () => passthroughPaths.delete(filepath);
+}
+
 async function isFolderExcluded(strapi: any, file: any, excluded: Array<string | number>) {
   if (!excluded.length || !file.folderPath) return false;
   const ids = String(file.folderPath).split('/').filter(Boolean).map(Number);
@@ -105,6 +112,7 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
   const originalOptimize = originalOf(imageService, 'optimize', ORIG_OPTIMIZE);
   imageService.optimize = async function (this: unknown, file: any) {
     const key = filepathOf(file) as string;
+    if (key && passthroughPaths.has(key)) return file;
     const keep = (reason: string, level: 'info' | 'debug' = 'info') => {
       outcomes.set(key, { status: 'kept', reason });
       strapi.log[level](`[webpify] ${file.name} kept in its own format (${reason})`);
@@ -126,6 +134,7 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
+      metadata: settings.metadata,
       maxWidth: settings.maxWidth ?? undefined,
       maxHeight: settings.maxHeight ?? undefined,
       maxSyncMB: settings.maxSyncMB,

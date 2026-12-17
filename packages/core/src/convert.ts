@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import sharp from 'sharp';
 
 export type SkipReason = 'larger' | 'threshold' | 'unsupported';
+export type MetadataMode = 'strip' | 'keep-icc';
 
 export interface ConvertOptions {
   /** Declared MIME type of the input. Only JPEG and PNG are converted. */
@@ -9,6 +13,8 @@ export interface ConvertOptions {
   quality?: number;
   /** Keep the WebP even when it is bigger than the input. Default false. */
   keepIfLarger?: boolean;
+  /** Metadata handling: 'strip' (default) drops all metadata; 'keep-icc' keeps only the ICC profile. */
+  metadata?: MetadataMode;
   /** Maximum output width in pixels (aspect ratio preserved, never enlarged). */
   maxWidth?: number;
   /** Maximum output height in pixels (aspect ratio preserved, never enlarged). */
@@ -69,9 +75,12 @@ export async function convertImage(
   configureSharp();
   const limitInputPixels = options.limitInputPixels ?? DEFAULT_LIMIT_INPUT_PIXELS;
 
+  let cachedMeta: sharp.Metadata | undefined;
+  const readMeta = async () => (cachedMeta ??= await sharp(input, { limitInputPixels }).metadata());
+
   if (options.maxSyncMegapixels !== undefined) {
     // metadata() reads the header only; no pixel decode.
-    const meta = await sharp(input, { limitInputPixels }).metadata();
+    const meta = await readMeta();
     const pixels = (meta.width ?? 0) * (meta.height ?? 0);
     if (pixels > options.maxSyncMegapixels * 1_000_000) {
       return { status: 'skipped', reason: 'threshold' };
@@ -87,9 +96,38 @@ export async function convertImage(
       withoutEnlargement: true,
     });
   }
-  const { data, info } = await pipeline
-    .webp({ quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 })
-    .toBuffer({ resolveWithObject: true });
+
+  let iccTmpDir: string | undefined;
+  let stripFallbackMetadata = false;
+  if (options.metadata === 'keep-icc') {
+    if (typeof (pipeline as { keepIccProfile?: unknown }).keepIccProfile === 'function') {
+      pipeline = pipeline.keepIccProfile();
+    } else {
+      // sharp 0.32 (Strapi v4) lacks keepIccProfile(); pass the input's ICC via
+      // withMetadata({ icc }) and strip any EXIF/XMP chunks from the WebP output.
+      const meta = await readMeta();
+      if (meta.icc?.length) {
+        iccTmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'webpify-icc-'));
+        const iccPath = path.join(iccTmpDir, 'profile.icc');
+        await fs.promises.writeFile(iccPath, meta.icc);
+        pipeline = (pipeline as unknown as { withMetadata(opts: { icc: string }): sharp.Sharp }).withMetadata({
+          icc: iccPath,
+        });
+        stripFallbackMetadata = true;
+      }
+    }
+  }
+
+  let data: Buffer;
+  let info: sharp.OutputInfo;
+  try {
+    ({ data, info } = await pipeline
+      .webp({ quality: options.quality ?? DEFAULT_QUALITY, alphaQuality: 100 })
+      .toBuffer({ resolveWithObject: true }));
+  } finally {
+    if (iccTmpDir) await fs.promises.rm(iccTmpDir, { recursive: true, force: true });
+  }
+  if (stripFallbackMetadata) data = stripWebpExifAndXmp(data);
 
   if (data.length > input.length && !options.keepIfLarger) {
     return { status: 'skipped', reason: 'larger' };
@@ -104,4 +142,31 @@ export async function convertImage(
     bytes: data.length,
     originalBytes: input.length,
   };
+}
+
+/** Removes EXIF and XMP chunks from a WebP RIFF buffer while keeping ICCP and image chunks intact. */
+function stripWebpExifAndXmp(buf: Buffer): Buffer {
+  if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
+    return buf;
+  }
+  const chunks: Buffer[] = [];
+  let off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('ascii', off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    const end = Math.min(off + 8 + size + (size & 1), buf.length);
+    if (id !== 'EXIF' && id !== 'XMP ') {
+      const chunk = Buffer.from(buf.subarray(off, end));
+      if (id === 'VP8X' && chunk.length >= 18) chunk[8] = chunk[8]! & ~(0x08 | 0x04);
+      chunks.push(chunk);
+    }
+    off = end;
+  }
+  const body = Buffer.concat(chunks);
+  const out = Buffer.alloc(12 + body.length);
+  out.write('RIFF', 0, 'ascii');
+  out.writeUInt32LE(4 + body.length, 4);
+  out.write('WEBP', 8, 'ascii');
+  body.copy(out, 12);
+  return out;
 }

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { convertImage } from '../src/index';
@@ -268,6 +270,61 @@ describe('convertImage (seam 3: converter decisions)', () => {
       expect(resized.bytes).toBeLessThanOrEqual(largeSolid.length);
       expect(resized.width).toBe(64);
       expect(resized.height).toBe(64);
+    });
+  });
+
+  describe('metadata handling (strip / keep-icc)', () => {
+    const fixturePath = path.resolve(__dirname, 'fixtures/p3-exif-gps.jpg');
+
+    it('keeps the ICC profile and removes EXIF/GPS when metadata is "keep-icc"', async () => {
+      const input = fs.readFileSync(fixturePath);
+      const inputMeta = await sharp(input).metadata();
+      expect(inputMeta.icc).toBeInstanceOf(Buffer);
+      expect(inputMeta.icc!.length).toBeGreaterThan(0);
+      expect(inputMeta.exif).toBeInstanceOf(Buffer);
+      expect(inputMeta.exif!.length).toBeGreaterThan(0);
+
+      const result = await convertImage(input, { mime: 'image/jpeg', metadata: 'keep-icc' });
+      expect(result.status).toBe('converted');
+      if (result.status !== 'converted') return;
+
+      const outMeta = await sharp(result.buffer).metadata();
+      expect(outMeta.format).toBe('webp');
+      expect(outMeta.icc).toBeInstanceOf(Buffer);
+      expect(outMeta.icc!.equals(inputMeta.icc!)).toBe(true);
+      expect(outMeta.exif).toBeUndefined();
+      expect(outMeta.xmp).toBeUndefined();
+      expect(outMeta.iptc).toBeUndefined();
+    });
+
+    it('strips all metadata by default and when metadata is "strip"', async () => {
+      const input = fs.readFileSync(fixturePath);
+
+      const omitted = await convertImage(input, { mime: 'image/jpeg' });
+      const stripped = await convertImage(input, { mime: 'image/jpeg', metadata: 'strip' });
+
+      expect(omitted.status).toBe('converted');
+      expect(stripped.status).toBe('converted');
+      if (omitted.status !== 'converted' || stripped.status !== 'converted') return;
+
+      expect(stripped.buffer.equals(omitted.buffer)).toBe(true);
+      const outMeta = await sharp(stripped.buffer).metadata();
+      expect(outMeta.icc).toBeUndefined();
+      expect(outMeta.exif).toBeUndefined();
+      expect(outMeta.xmp).toBeUndefined();
+      expect(outMeta.iptc).toBeUndefined();
+    });
+
+    it('converts cleanly with "keep-icc" when the input has no ICC profile', async () => {
+      const input = await jpeg(64, 64);
+      const result = await convertImage(input, { mime: 'image/jpeg', metadata: 'keep-icc' });
+
+      expect(result.status).toBe('converted');
+      if (result.status !== 'converted') return;
+      const outMeta = await sharp(result.buffer).metadata();
+      expect(outMeta.format).toBe('webp');
+      expect(outMeta.icc).toBeUndefined();
+      expect(outMeta.exif).toBeUndefined();
     });
   });
 });

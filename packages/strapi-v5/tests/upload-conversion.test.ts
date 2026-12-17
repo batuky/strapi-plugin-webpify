@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type TestApp } from './helpers/app';
-import { imageInfo, makeJpeg, makePng } from './helpers/images';
+import { imageInfo, makeJpeg, makePng, readIccExifFixture } from './helpers/images';
 
 describe('upload-time conversion (defaults)', () => {
   let app: TestApp;
@@ -77,6 +77,33 @@ describe('upload-time conversion (defaults)', () => {
       const info = await imageInfo(app.readUpload(file.url));
       expect(info.width).toBe(100);
       expect(info.height).toBe(50);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  it('keeps ICC profile and drops EXIF/GPS on upload when metadata is keep-icc', async () => {
+    const fixture = readIccExifFixture();
+    const inputInfo = await imageInfo(fixture);
+    expect(inputInfo.icc?.length).toBeGreaterThan(0);
+    expect(inputInfo.exif?.length).toBeGreaterThan(0);
+
+    const saved = await app.admin.put('/webpify/settings', { metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    try {
+      const res = await app.admin.upload({
+        buffer: fixture,
+        filename: 'icc-upload.jpg',
+        contentType: 'image/jpeg',
+      });
+      expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+      const file = (await app.files()).find((f) => f.name === 'icc-upload.webp')!;
+      expect(file).toBeDefined();
+      const info = await imageInfo(app.readUpload(file.url));
+      expect(info.format).toBe('webp');
+      expect(info.icc).toBeInstanceOf(Buffer);
+      expect(info.icc!.equals(inputInfo.icc!)).toBe(true);
+      expect(info.exif).toBeUndefined();
     } finally {
       await app.admin.delete('/webpify/settings');
     }

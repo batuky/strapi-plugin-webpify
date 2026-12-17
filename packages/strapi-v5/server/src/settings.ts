@@ -1,9 +1,13 @@
+import type { MetadataMode } from '@strapi-plugin-webpify/core';
+
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
   /** Folder names or ids. A folder is excluded when it, or any ancestor, matches. */
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
+  /** Metadata handling: 'strip' drops all metadata; 'keep-icc' keeps only the ICC profile. */
+  metadata: MetadataMode;
   /** Optional maximum output dimensions in pixels (null = unset). */
   maxWidth: number | null;
   maxHeight: number | null;
@@ -27,6 +31,7 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
   quality: 80,
   excludedFolders: [],
   keepIfLarger: false,
+  metadata: 'strip',
   maxWidth: null,
   maxHeight: null,
   maxSyncMB: 10,
@@ -47,6 +52,7 @@ export const STORE_KEYS = [
   'quality',
   'excludedFolders',
   'keepIfLarger',
+  'metadata',
   'maxWidth',
   'maxHeight',
 ] as const;
@@ -65,6 +71,7 @@ type Rule = [(v: unknown) => boolean, string];
 const RULES: Record<string, Rule> = {
   convertOnUpload: [isBool, 'must be a boolean'],
   keepIfLarger: [isBool, 'must be a boolean'],
+  metadata: [(v) => v === 'strip' || v === 'keep-icc', "must be 'strip' or 'keep-icc'"],
   quality: [
     (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100,
     'must be an integer between 1 and 100',

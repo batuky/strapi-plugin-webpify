@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type FileRecord, type TestApp } from './helpers/app';
-import { imageInfo, makeJpeg, makePng, makeTinyPng } from './helpers/images';
+import { imageInfo, makeJpeg, makePng, makeTinyPng, readIccExifFixture } from './helpers/images';
 
 const ARTICLE = 'api::article.article';
 
@@ -378,6 +378,41 @@ describe('bulk conversion job', () => {
       const origInfo = await imageInfo(app.readUpload(refreshedOrig.url));
       expect(origInfo.width).toBe(400);
       expect(origInfo.height).toBe(200);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  it('keeps ICC profile and drops EXIF/GPS in bulk conversion when metadata is keep-icc, leaving Original unchanged', async () => {
+    const fixture = readIccExifFixture();
+    const inputInfo = await imageInfo(fixture);
+    const uploadService = app.strapi.plugin('upload').service('upload');
+    const prevUploadSettings = await uploadService.getSettings();
+    await uploadService.setSettings({ ...prevUploadSettings, sizeOptimization: false, autoOrientation: false });
+    const orig = await upload('icc-bulk.jpg', fixture, 'image/jpeg');
+    await uploadService.setSettings(prevUploadSettings);
+    // Sanity check: the stored Original has both ICC and EXIF before bulk conversion runs.
+    const origBefore = await imageInfo(app.readUpload(orig.url));
+    expect(origBefore.icc?.equals(inputInfo.icc!)).toBe(true);
+    expect(origBefore.exif?.length).toBeGreaterThan(0);
+
+    const saved = await app.admin.put('/webpify/settings', { metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+      const copy = (await webpOf(orig))!;
+      expect(copy).toBeTruthy();
+      const copyInfo = await imageInfo(app.readUpload(copy.url));
+      expect(copyInfo.format).toBe('webp');
+      expect(copyInfo.icc).toBeInstanceOf(Buffer);
+      expect(copyInfo.icc!.equals(inputInfo.icc!)).toBe(true);
+      expect(copyInfo.exif).toBeUndefined();
+
+      const origInfo = await imageInfo(app.readUpload(orig.url));
+      expect(origInfo.icc?.equals(inputInfo.icc!)).toBe(true);
+      expect(origInfo.exif?.length).toBeGreaterThan(0);
     } finally {
       await app.admin.delete('/webpify/settings');
     }

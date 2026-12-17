@@ -7,6 +7,7 @@ export type {
   ConvertOptions,
   ConvertResult,
   ConvertedResult,
+  MetadataMode,
   SkipReason,
   SkippedResult,
 } from './convert';

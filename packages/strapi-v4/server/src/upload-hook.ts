@@ -28,6 +28,13 @@ const filepathOf = (f: any): string | undefined => f && (f.filepath ?? f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
 
+/** Temp filepaths of WebP copies already encoded by bulk conversion (skip Strapi's re-encode). */
+const passthroughPaths = new Set<string>();
+export function markPassthroughUpload(filepath: string): () => void {
+  passthroughPaths.add(filepath);
+  return () => passthroughPaths.delete(filepath);
+}
+
 export interface UploadOutcome {
   converted: boolean;
   reason?: string;
@@ -104,6 +111,7 @@ export function installUploadHook(strapi: any): void {
   const originalOptimize = imageManipulation.optimize;
   imageManipulation.optimize = async function (this: unknown, file: UploadFile) {
     const key = filepathOf(file);
+    if (key && passthroughPaths.has(key)) return file;
     const keepOriginal = (reason: string, log = true) => {
       if (key) outcomes.set(key, { converted: false, reason });
       if (log) strapi.log.info(`[webpify] ${file.name} kept in its own format (reason: ${reason})`);
@@ -127,6 +135,7 @@ export function installUploadHook(strapi: any): void {
       mime: file.mime,
       quality: validQuality(choice?.quality) ?? settings.quality,
       keepIfLarger: settings.keepIfLarger,
+      metadata: settings.metadata,
       maxWidth: settings.maxWidth ?? undefined,
       maxHeight: settings.maxHeight ?? undefined,
       maxSyncMB: settings.maxSyncMB,

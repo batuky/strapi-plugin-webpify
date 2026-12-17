@@ -5,6 +5,7 @@ import { convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
 import { FILE_UID, isCandidate, PAIR_UID } from './candidates';
 import { resolveSettings } from './settings';
 import { rewriteTextUrls } from './text-urls';
+import { markPassthroughUpload } from './upload-hook';
 import {
   findUsageEntries,
   mergeUsageEntries,
@@ -37,17 +38,23 @@ async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promi
     const safeTmpName = path.basename(name).replace(/[\\/]/g, '_') || 'image.webp';
     const filepath = path.join(dir, safeTmpName);
     await fs.promises.writeFile(filepath, buffer);
-    const [created] = await strapi.plugin('upload').service('upload').upload({
-      data: {
-        fileInfo: {
-          name,
-          alternativeText: original.alternativeText ?? undefined,
-          caption: original.caption ?? undefined,
-          folder: original.folder?.id ?? null,
+    const unmark = markPassthroughUpload(filepath);
+    let created: any;
+    try {
+      [created] = await strapi.plugin('upload').service('upload').upload({
+        data: {
+          fileInfo: {
+            name,
+            alternativeText: original.alternativeText ?? undefined,
+            caption: original.caption ?? undefined,
+            folder: original.folder?.id ?? null,
+          },
         },
-      },
-      files: { filepath, originalFilename: safeTmpName, mimetype: 'image/webp', size: buffer.length },
-    });
+        files: { filepath, originalFilename: safeTmpName, mimetype: 'image/webp', size: buffer.length },
+      });
+    } finally {
+      unmark();
+    }
     // Everything the upload pipeline does not take from fileInfo is copied as-is.
     const extra: Record<string, unknown> = {};
     if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
@@ -95,6 +102,7 @@ export async function migrateFile(
     mime: original.mime,
     quality: settings.quality,
     keepIfLarger: settings.keepIfLarger,
+    metadata: settings.metadata,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
     maxWidth: settings.maxWidth ?? undefined,

@@ -6,6 +6,7 @@ import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { rewriteTextUsages } from './text-urls';
+import { markPassthroughUpload } from './upload-hook';
 import { moveUsages, resolveEntries, type Entry } from './usage';
 
 export type Direction = 'forward' | 'revert';
@@ -59,6 +60,7 @@ export async function migrateFile(
     mime: original.mime,
     quality: settings.quality,
     keepIfLarger: settings.keepIfLarger,
+    metadata: settings.metadata,
     maxSyncMB: settings.maxSyncMB,
     maxSyncMegapixels: settings.maxSyncMegapixels,
     maxWidth: settings.maxWidth ?? undefined,
@@ -73,17 +75,22 @@ export async function migrateFile(
   try {
     const tmpFile = path.join(tmpDir, name.replace(/[\\/]/g, '_'));
     await fs.promises.writeFile(tmpFile, result.buffer);
-    [copy] = await uploadService.upload({
-      data: {
-        fileInfo: {
-          name,
-          alternativeText: original.alternativeText,
-          caption: original.caption,
-          folder: original.folder?.id ?? null,
+    const unmark = markPassthroughUpload(tmpFile);
+    try {
+      [copy] = await uploadService.upload({
+        data: {
+          fileInfo: {
+            name,
+            alternativeText: original.alternativeText,
+            caption: original.caption,
+            folder: original.folder?.id ?? null,
+          },
         },
-      },
-      files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
-    });
+        files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
+      });
+    } finally {
+      unmark();
+    }
     const extra: Record<string, unknown> = {};
     if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
     if (original.locale !== undefined && original.locale !== null) extra.locale = original.locale;

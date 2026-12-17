@@ -1,14 +1,30 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, ContentLayout, Flex, HeaderLayout, Main, NumberInput, TextInput, ToggleInput, Typography } from '@strapi/design-system';
+import {
+  Box,
+  Button,
+  ContentLayout,
+  Flex,
+  HeaderLayout,
+  Main,
+  NumberInput,
+  SingleSelect,
+  SingleSelectOption,
+  TextInput,
+  ToggleInput,
+  Typography,
+} from '@strapi/design-system';
 import { CheckPagePermissions, useFetchClient, useNotification } from '@strapi/helper-plugin';
 import { PERMISSIONS, getTrad } from '../pluginId';
+
+type MetadataMode = 'strip' | 'keep-icc';
 
 interface Settings {
   convertOnUpload: boolean;
   quality: number;
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  metadata: MetadataMode;
   maxWidth: number | null;
   maxHeight: number | null;
 }
@@ -121,6 +137,16 @@ const Page = () => {
               checked={form.keepIfLarger}
               onChange={(e: any) => setForm({ ...form, keepIfLarger: e.target.checked })}
             />
+            <SingleSelect
+              name="metadata"
+              label={t('settings.metadata.label')}
+              hint={t('settings.metadata.hint')}
+              value={form.metadata}
+              onChange={(value: string) => setForm({ ...form, metadata: value as MetadataMode })}
+            >
+              <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+              <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+            </SingleSelect>
             <Flex direction="column" alignItems="stretch" gap={2}>
               <Flex gap={4}>
                 <Box flex="1">

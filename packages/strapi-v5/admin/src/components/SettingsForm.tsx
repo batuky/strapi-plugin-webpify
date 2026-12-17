@@ -1,13 +1,27 @@
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, Field, Flex, NumberInput, Toggle, TextInput, Typography } from '@strapi/design-system';
+import {
+  Box,
+  Button,
+  Field,
+  Flex,
+  NumberInput,
+  SingleSelect,
+  SingleSelectOption,
+  Toggle,
+  TextInput,
+  Typography,
+} from '@strapi/design-system';
 import { getTranslation } from '../pluginId';
+
+export type MetadataMode = 'strip' | 'keep-icc';
 
 export interface EditableSettings {
   convertOnUpload: boolean;
   quality: number;
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
+  metadata: MetadataMode;
   maxWidth: number | null;
   maxHeight: number | null;
 }
@@ -39,6 +53,7 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
   const [quality, setQuality] = useState<number | undefined>(view.settings.quality);
   const [folders, setFolders] = useState(view.settings.excludedFolders.join(', '));
   const [keepIfLarger, setKeep] = useState(view.settings.keepIfLarger);
+  const [metadata, setMetadata] = useState<MetadataMode>(view.settings.metadata);
   const [maxWidth, setMaxWidth] = useState<number | undefined>(view.settings.maxWidth ?? undefined);
   const [maxHeight, setMaxHeight] = useState<number | undefined>(view.settings.maxHeight ?? undefined);
   const [busy, setBusy] = useState(false);
@@ -62,6 +77,7 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
             quality: quality ?? view.defaults.quality,
             excludedFolders: parseFolders(folders),
             keepIfLarger,
+            metadata,
             maxWidth: maxWidth ?? null,
             maxHeight: maxHeight ?? null,
           }),
@@ -90,6 +106,15 @@ export function SettingsForm({ view, onSave, onReset }: Props) {
         <Field.Root name="keepIfLarger" hint={t('settings.keepIfLarger.hint')}>
           <Field.Label>{t('settings.keepIfLarger')}</Field.Label>
           <Toggle checked={keepIfLarger} onChange={(e: any) => setKeep(e.target.checked)} />
+          <Field.Hint />
+        </Field.Root>
+
+        <Field.Root name="metadata" hint={t('settings.metadata.hint')}>
+          <Field.Label>{t('settings.metadata')}</Field.Label>
+          <SingleSelect value={metadata} onChange={(v: string | number) => setMetadata(String(v) as MetadataMode)}>
+            <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+            <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+          </SingleSelect>
           <Field.Hint />
         </Field.Root>
 
