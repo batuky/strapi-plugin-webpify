@@ -59,6 +59,8 @@ export async function migrateFile(
     mime: original.mime,
     quality: settings.quality,
     keepIfLarger: settings.keepIfLarger,
+    maxSyncMB: settings.maxSyncMB,
+    maxSyncMegapixels: settings.maxSyncMegapixels,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 

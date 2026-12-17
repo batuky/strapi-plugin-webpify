@@ -164,6 +164,59 @@ describe('bulk conversion (Toplu dönüşüm)', () => {
       expect(await copyOf('tiny.png')).toBeFalsy();
     });
 
+    it('skips Originals exceeding maxSyncMB with reason threshold while converting others in the same job', async () => {
+      const over = await png('over-mb.png', undefined, await makeNoisePng(256, 256));
+      const ok = await png('under-mb.png', undefined, await makeNoisePng(64, 64));
+      const overBytes = t.readStored(over.url).length;
+      const okBytes = t.readStored(ok.url).length;
+      expect(overBytes).toBeGreaterThan(okBytes);
+      const filesBefore = await t.strapi.db.query('plugin::upload.file').count();
+
+      const prevMB = t.strapi.config.get('plugin.webpify.maxSyncMB');
+      t.strapi.config.set('plugin.webpify.maxSyncMB', (okBytes + overBytes) / 2 / (1024 * 1024));
+      try {
+        const job = await runJob({ fileIds: [over.id, ok.id] });
+        expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+        expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+          status: 'skipped',
+          reason: 'threshold',
+        });
+        expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+        expect(await t.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: over.id } })).toBeNull();
+        expect(await copyOf('over-mb.png')).toBeFalsy();
+        expect(await t.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: ok.id } })).toBeTruthy();
+        expect(await copyOf('under-mb.png')).toBeTruthy();
+        expect(await t.strapi.db.query('plugin::upload.file').count()).toBe(filesBefore + 1);
+      } finally {
+        t.strapi.config.set('plugin.webpify.maxSyncMB', prevMB);
+      }
+    });
+
+    it('skips Originals exceeding maxSyncMegapixels with reason threshold while converting others in the same job', async () => {
+      const over = await png('over-mp.png', undefined, await makeNoisePng(300, 300));
+      const ok = await png('under-mp.png', undefined, await makeNoisePng(64, 64));
+      const filesBefore = await t.strapi.db.query('plugin::upload.file').count();
+
+      const prevMP = t.strapi.config.get('plugin.webpify.maxSyncMegapixels');
+      t.strapi.config.set('plugin.webpify.maxSyncMegapixels', 0.05);
+      try {
+        const job = await runJob({ fileIds: [over.id, ok.id] });
+        expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+        expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+          status: 'skipped',
+          reason: 'threshold',
+        });
+        expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+        expect(await t.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: over.id } })).toBeNull();
+        expect(await copyOf('over-mp.png')).toBeFalsy();
+        expect(await t.strapi.db.query('plugin::webpify.pair').findOne({ where: { originalId: ok.id } })).toBeTruthy();
+        expect(await copyOf('under-mp.png')).toBeTruthy();
+        expect(await t.strapi.db.query('plugin::upload.file').count()).toBe(filesBefore + 1);
+      } finally {
+        t.strapi.config.set('plugin.webpify.maxSyncMegapixels', prevMP);
+      }
+    });
+
     it('leaves no WebP copy and keeps usages on the Original when a step fails midway', async () => {
       const o = await png('boom.png');
       const article = await t.strapi.entityService.create(ARTICLE, { data: { title: 'b', cover: o.id } });
