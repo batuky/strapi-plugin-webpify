@@ -298,12 +298,24 @@ export function buildStrip(doc: Document, t: Translate, actions: StripActions): 
   };
 }
 
+export function buildCardActions(doc: Document): HTMLDivElement {
+  const row = doc.createElement('div');
+  row.setAttribute('data-webpify-card-actions', '');
+  row.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 12px 10px;' +
+    'border-top:1px solid rgba(128,128,160,.18);';
+  const swallow = (e: Event) => e.stopPropagation();
+  row.addEventListener('click', swallow);
+  row.addEventListener('keydown', swallow);
+  return row;
+}
+
 export function buildBadge(doc: Document, onClick: () => void): HTMLButtonElement {
   const badge = doc.createElement('button');
   badge.type = 'button';
   badge.setAttribute('data-webpify-badge', '');
   badge.style.cssText =
-    'position:absolute;left:8px;top:8px;z-index:2;border:0;border-radius:4px;padding:2px 6px;font-size:11px;' +
+    'border:0;border-radius:4px;padding:2px 6px;font-size:11px;' +
     'font-weight:700;cursor:pointer;letter-spacing:.02em;';
   const swallow = (e: Event) => e.stopPropagation();
   badge.addEventListener('keydown', swallow);
@@ -327,7 +339,7 @@ export function buildCompareButton(doc: Document, onClick: () => void): HTMLButt
   btn.type = 'button';
   btn.setAttribute('data-webpify-compare', '');
   btn.style.cssText =
-    'position:absolute;right:8px;top:8px;z-index:2;border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;' +
+    'border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;' +
     'font-size:11px;font-weight:600;background:#fff;color:#32324d;cursor:pointer;';
   const swallow = (e: Event) => e.stopPropagation();
   btn.addEventListener('keydown', swallow);

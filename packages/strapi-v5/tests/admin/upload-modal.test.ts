@@ -729,6 +729,58 @@ describe('upload modal (v5 legacy)', () => {
     expect(pop.hidden).toBe(true);
     expect(pop.style.display).toBe('none');
   });
+
+  it('mounts badge and Compare chips below the thumbnail outside the card header, isolates clicks, and never mounts duplicates', async () => {
+    await attach();
+    document.body.innerHTML = `
+      <div role="dialog" data-state="open">
+        <form>
+          <div data-body>
+            <input type="file" multiple />
+            <div data-grid style="display:grid"></div>
+          </div>
+        </form>
+      </div>`;
+    const files = [png('hero.png', 4000)];
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const url = URL.createObjectURL(files[0]!);
+    document.querySelector('[data-grid]')!.innerHTML =
+      `<div data-grid-item><article role="button"><div data-card-header><img src="${url}"></div><div><h2>hero.png</h2></div></article></div>`;
+    await tick();
+
+    const card = document.querySelector<HTMLElement>('article[role="button"]')!;
+    const header = card.querySelector<HTMLElement>('[data-card-header]')!;
+    const actions = card.querySelector<HTMLElement>('[data-webpify="card-actions"]')!;
+    const badge = card.querySelector<HTMLButtonElement>('[data-webpify="badge"]')!;
+    const compare = card.querySelector<HTMLButtonElement>('[data-webpify="compare"]')!;
+
+    expect(actions).not.toBeNull();
+    expect(actions.parentElement).toBe(card);
+    expect(card.lastElementChild).toBe(actions);
+    expect(header.contains(actions)).toBe(false);
+    expect(header.contains(badge)).toBe(false);
+    expect(header.contains(compare)).toBe(false);
+    expect(actions.contains(badge)).toBe(true);
+    expect(actions.contains(compare)).toBe(true);
+    expect(badge.style.position).not.toBe('absolute');
+    expect(compare.style.position).not.toBe('absolute');
+
+    const cardClicked = vi.fn();
+    card.addEventListener('click', cardClicked);
+    actions.click();
+    badge.click();
+    compare.click();
+    expect(cardClicked).not.toHaveBeenCalled();
+
+    // Triggering a foreign DOM mutation re-scans without duplicating chips or the actions row.
+    card.querySelector('h2')!.appendChild(document.createElement('span'));
+    await tick();
+    expect(card.querySelectorAll('[data-webpify="card-actions"]')).toHaveLength(1);
+    expect(card.querySelectorAll('[data-webpify="badge"]')).toHaveLength(1);
+    expect(card.querySelectorAll('[data-webpify="compare"]')).toHaveLength(1);
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

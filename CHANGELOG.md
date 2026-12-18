@@ -17,6 +17,11 @@ All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist
 - **Bulk conversion size & pixel limits:** Bulk conversion now enforces `maxSyncMB` and `maxSyncMegapixels`, skipping over-threshold **Originals** with reason `threshold` rather than risking OOM.
 - **Strapi v5 new Media Library handling:** Skips attaching the legacy upload-modal module when Strapi v5's new Media Library is active (uploads continue using server defaults) and documents the `features.useLegacyMediaLibrary` opt-in.
 
+### Fixed
+
+- **Strapi v5 sidebar icon color:** Resolved Strapi design-system `fill` tokens (such as `neutral500`) via `ThemeContext` with a `currentColor` fallback so the Strapi v5 sidebar icon matches built-in navigation icons in light and dark themes instead of rendering black.
+- **Upload-card chip overlap (Strapi v4 and Strapi v5 legacy modal):** Moved the `WEBP`/`ORIGINAL` badge and `Compare` button into a footer row below the card body so they no longer overlap Strapi's checkbox, remove, and edit controls on the thumbnail.
+
 ## v4 `1.1.2`
 
 ### Changed

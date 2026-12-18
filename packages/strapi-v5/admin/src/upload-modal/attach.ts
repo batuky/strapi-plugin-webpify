@@ -575,12 +575,23 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
   };
 
   const renderBadge = (card: Element, file: File) => {
-    let badge = card.querySelector<HTMLButtonElement>(`[${MARK}="badge"]`);
+    let actions = card.querySelector<HTMLElement>(`[${MARK}="card-actions"]`);
+    if (!actions) {
+      actions = el('div', 'card-actions', card);
+      actions.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 12px 10px;' +
+        'border-top:1px solid rgba(128,128,160,.18)';
+      const swallow = (e: Event) => e.stopPropagation();
+      actions.addEventListener('click', swallow);
+      actions.addEventListener('keydown', swallow);
+    }
+    let badge = actions.querySelector<HTMLButtonElement>(`[${MARK}="badge"]`);
     if (!badge) {
-      badge = el('button', 'badge', card);
+      badge = el('button', 'badge', actions);
       badge.type = 'button';
       badge.style.cssText =
-        'position:absolute;top:4px;right:4px;z-index:2;border:0;border-radius:4px;padding:2px 8px;font-size:11px;font-weight:700;cursor:pointer';
+        'border:0;border-radius:4px;padding:2px 8px;font-size:11px;font-weight:700;cursor:pointer;letter-spacing:.02em';
+      badge.addEventListener('keydown', (e) => e.stopPropagation());
       badge.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -590,7 +601,6 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
         session.choices.set(f, !session.choices.get(f));
         scan();
       });
-      if (!card.getAttribute('style')?.includes('position')) (card as HTMLElement).style.position = 'relative';
     }
     const convert = session!.choices.get(file) === true;
     setText(badge, t(convert ? 'upload.badge.webp' : 'upload.badge.original'));
@@ -598,12 +608,13 @@ export function attachUploadModal(options: UploadModalOptions): UploadModalHandl
     badge.style.color = convert ? '#fff' : '#32324d';
     setAttr(badge, 'aria-pressed', String(convert));
 
-    let compare = card.querySelector<HTMLButtonElement>(`[${MARK}="compare"]`);
+    let compare = actions.querySelector<HTMLButtonElement>(`[${MARK}="compare"]`);
     if (!compare) {
-      compare = el('button', 'compare', card);
+      compare = el('button', 'compare', actions);
       compare.type = 'button';
       compare.style.cssText =
-        'position:absolute;top:4px;left:4px;z-index:2;border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;background:#fff;color:#32324d;cursor:pointer';
+        'border:1px solid #dcdce4;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;background:#fff;color:#32324d;cursor:pointer';
+      compare.addEventListener('keydown', (e) => e.stopPropagation());
       compare.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();

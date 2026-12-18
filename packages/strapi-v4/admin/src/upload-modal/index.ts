@@ -16,6 +16,7 @@ import {
 } from '../components/comparison-dialog';
 import {
   buildBadge,
+  buildCardActions,
   buildCompareButton,
   buildStrip,
   paintBadge,
@@ -319,7 +320,7 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       comparisonHandle?.close();
       s.strip?.closePopover();
       s.strip?.el.remove();
-      s.dialog.querySelectorAll('[data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
+      s.dialog.querySelectorAll('[data-webpify-card-actions], [data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
       return;
     }
     const cards = cardsOf(s.dialog);
@@ -382,23 +383,27 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       const file = fileOfCard(card);
       if (!file || !isConvertible(file)) continue;
       guard(() => {
-        const host = (card.firstElementChild as HTMLElement | null) ?? card;
-        let badge = host.querySelector<HTMLElement>('[data-webpify-badge]');
+        let actions = card.querySelector<HTMLElement>('[data-webpify-card-actions]');
+        if (!actions) {
+          actions = buildCardActions(doc);
+          card.appendChild(actions);
+        }
+        let badge = actions.querySelector<HTMLElement>('[data-webpify-badge]');
         if (!badge) {
           badge = buildBadge(doc, () => {
             s.overrides.set(file, effective(s, file) === false);
             sync(s);
           });
-          host.appendChild(badge);
+          actions.appendChild(badge);
         }
         paintBadge(badge, effective(s, file) !== false, t);
-        let compareBtn = host.querySelector<HTMLButtonElement>('[data-webpify-compare]');
+        let compareBtn = actions.querySelector<HTMLButtonElement>('[data-webpify-compare]');
         if (!compareBtn) {
           compareBtn = buildCompareButton(doc, () => {
             s.strip?.closePopover();
             if (effective(s, file) !== false) openComparison(s, card, file);
           });
-          host.appendChild(compareBtn);
+          actions.appendChild(compareBtn);
         }
         paintCompareButton(compareBtn, effective(s, file) !== false, t);
       });

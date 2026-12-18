@@ -390,4 +390,43 @@ describe('upload modal strip: request carries the choice', () => {
     win.dispatchEvent(new win.Event('resize'));
     expect(rectSpy).not.toHaveBeenCalled();
   });
+
+  it('mounts badge and Compare chips below the thumbnail outside the card header, isolates clicks, and never mounts duplicates', async () => {
+    install();
+    const a = pickFile(win, makeFile('hero.png', 4000, 'image/png'));
+    const dialog = renderPendingModal426(win.document, [a]);
+    await flush();
+
+    const card = dialog.querySelector<HTMLElement>('article[role="button"]')!;
+    const header = card.querySelector<HTMLElement>('[data-card-header]')!;
+    const actions = card.querySelector<HTMLElement>('[data-webpify-card-actions]')!;
+    const badge = card.querySelector<HTMLButtonElement>('[data-webpify-badge]')!;
+    const compare = card.querySelector<HTMLButtonElement>('[data-webpify-compare]')!;
+
+    expect(actions).not.toBeNull();
+    expect(actions.parentElement).toBe(card);
+    expect(card.lastElementChild).toBe(actions);
+    expect(header.contains(actions)).toBe(false);
+    expect(header.contains(badge)).toBe(false);
+    expect(header.contains(compare)).toBe(false);
+    expect(actions.contains(badge)).toBe(true);
+    expect(actions.contains(compare)).toBe(true);
+    expect(badge.style.position).not.toBe('absolute');
+    expect(compare.style.position).not.toBe('absolute');
+
+    const cardClicked = vi.fn();
+    card.addEventListener('click', cardClicked);
+    actions.click();
+    badge.click();
+    compare.click();
+    expect(cardClicked).not.toHaveBeenCalled();
+
+    // Triggering a foreign DOM mutation re-syncs without duplicating chips or the actions row.
+    const marker = win.document.createElement('span');
+    card.querySelector('h2')!.appendChild(marker);
+    await flush();
+    expect(card.querySelectorAll('[data-webpify-card-actions]')).toHaveLength(1);
+    expect(card.querySelectorAll('[data-webpify-badge]')).toHaveLength(1);
+    expect(card.querySelectorAll('[data-webpify-compare]')).toHaveLength(1);
+  });
 });
