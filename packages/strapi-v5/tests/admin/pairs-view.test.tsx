@@ -37,12 +37,12 @@ function makeApi(pairs: PairItem[] = samplePairs, overrides: Partial<PairsApi> =
   };
 }
 
-function renderPairs(api: PairsApi, opts: { canConvert?: boolean; locale?: 'en' | 'tr' } = {}) {
+function renderPairs(api: PairsApi, opts: { canConvert?: boolean; canDelete?: boolean; locale?: 'en' | 'tr' } = {}) {
   const locale = opts.locale ?? 'en';
   render(
     <IntlProvider locale={locale} messages={messagesFor(locale)}>
       <DesignSystemProvider>
-        <PairsView api={api} canConvert={opts.canConvert ?? true} />
+        <PairsView api={api} canConvert={opts.canConvert ?? true} canDelete={opts.canDelete ?? true} />
       </DesignSystemProvider>
     </IntlProvider>,
   );
@@ -115,5 +115,18 @@ describe('PairsView', () => {
     await waitFor(() => expect(screen.getByText(/hâlâ kullanımda/i)).toBeTruthy());
     expect((screen.getByRole('button', { name: /tekrar taşı/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getAllByRole('button', { name: /geri al/i })[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('disables delete actions without delete permission while keeping Revert and Re-migrate enabled with convert', async () => {
+    const api = makeApi();
+    renderPairs(api, { canConvert: true, canDelete: false });
+
+    await waitFor(() => expect(screen.getByText('hero.png')).toBeTruthy());
+
+    expect((screen.getByRole('checkbox', { name: 'hero.png' }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'banner.webp' }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /delete selected/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /re-migrate/i }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getAllByRole('button', { name: /^revert$/i })[0] as HTMLButtonElement).disabled).toBe(false);
   });
 });

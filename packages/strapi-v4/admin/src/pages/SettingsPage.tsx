@@ -1,14 +1,33 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, ContentLayout, Flex, HeaderLayout, Main, NumberInput, TextInput, ToggleInput, Typography } from '@strapi/design-system';
+import {
+  Box,
+  Button,
+  ContentLayout,
+  Flex,
+  HeaderLayout,
+  Main,
+  NumberInput,
+  SingleSelect,
+  SingleSelectOption,
+  TextInput,
+  ToggleInput,
+  Typography,
+} from '@strapi/design-system';
 import { CheckPagePermissions, useFetchClient, useNotification } from '@strapi/helper-plugin';
 import { PERMISSIONS, getTrad } from '../pluginId';
+
+type MetadataMode = 'strip' | 'keep-icc';
 
 interface Settings {
   convertOnUpload: boolean;
   quality: number;
+  lossless: boolean;
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
 }
 interface View {
   settings: Settings;
@@ -103,6 +122,15 @@ const Page = () => {
               value={form.quality}
               onValueChange={(value: number | undefined) => setForm({ ...form, quality: value ?? form.quality })}
             />
+            <ToggleInput
+              name="lossless"
+              label={t('settings.lossless.label')}
+              hint={t('settings.lossless.hint')}
+              onLabel={t('settings.on')}
+              offLabel={t('settings.off')}
+              checked={form.lossless}
+              onChange={(e: any) => setForm({ ...form, lossless: e.target.checked })}
+            />
             <TextInput
               name="excludedFolders"
               label={t('settings.excludedFolders.label')}
@@ -119,6 +147,39 @@ const Page = () => {
               checked={form.keepIfLarger}
               onChange={(e: any) => setForm({ ...form, keepIfLarger: e.target.checked })}
             />
+            <SingleSelect
+              name="metadata"
+              label={t('settings.metadata.label')}
+              hint={t('settings.metadata.hint')}
+              value={form.metadata}
+              onChange={(value: string) => setForm({ ...form, metadata: value as MetadataMode })}
+            >
+              <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+              <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+            </SingleSelect>
+            <Flex direction="column" alignItems="stretch" gap={2}>
+              <Flex gap={4}>
+                <Box flex="1">
+                  <NumberInput
+                    name="maxWidth"
+                    label={t('settings.maxWidth.label')}
+                    value={form.maxWidth ?? undefined}
+                    onValueChange={(value: number | undefined) => setForm({ ...form, maxWidth: value ?? null })}
+                  />
+                </Box>
+                <Box flex="1">
+                  <NumberInput
+                    name="maxHeight"
+                    label={t('settings.maxHeight.label')}
+                    value={form.maxHeight ?? undefined}
+                    onValueChange={(value: number | undefined) => setForm({ ...form, maxHeight: value ?? null })}
+                  />
+                </Box>
+              </Flex>
+              <Typography variant="pi" textColor="neutral600">
+                {t('settings.maxDimensions.hint')}
+              </Typography>
+            </Flex>
           </Flex>
         </Box>
       </ContentLayout>

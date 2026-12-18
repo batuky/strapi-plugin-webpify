@@ -1,9 +1,20 @@
+import type { MetadataMode } from '@strapi-plugin-webpify/core';
+
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
+  /** Encode PNG Originals losslessly (ignores quality). JPEG Originals stay lossy. */
+  lossless: boolean;
   /** Folder names or ids. A folder is excluded when it, or any ancestor, matches. */
   excludedFolders: Array<string | number>;
   keepIfLarger: boolean;
+  /** Metadata handling: 'strip' drops all metadata; 'keep-icc' keeps only the ICC profile. */
+  metadata: MetadataMode;
+  /** Optional maximum output dimensions in pixels (null = unset). */
+  maxWidth: number | null;
+  maxHeight: number | null;
+  /** WebP encoder compression effort (0-6, default 4). Config only. */
+  effort: number;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Bulk conversion: parallel files and pause between files (ms). Config only. */
@@ -22,8 +33,13 @@ export interface WebpifySettings {
 export const DEFAULT_SETTINGS: WebpifySettings = {
   convertOnUpload: true,
   quality: 80,
+  lossless: false,
   excludedFolders: [],
   keepIfLarger: false,
+  metadata: 'strip',
+  maxWidth: null,
+  maxHeight: null,
+  effort: 4,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -37,7 +53,16 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 };
 
 /** Keys an admin may override from the settings page (stored in the plugin store). */
-export const STORE_KEYS = ['convertOnUpload', 'quality', 'excludedFolders', 'keepIfLarger'] as const;
+export const STORE_KEYS = [
+  'convertOnUpload',
+  'quality',
+  'lossless',
+  'excludedFolders',
+  'keepIfLarger',
+  'metadata',
+  'maxWidth',
+  'maxHeight',
+] as const;
 export type StoreKey = (typeof STORE_KEYS)[number];
 
 const storeHandle = (strapi: any) => strapi.store({ type: 'plugin', name: 'webpify', key: 'settings' });
@@ -46,11 +71,15 @@ const isBool = (v: unknown) => typeof v === 'boolean';
 const isFolderRef = (v: unknown) =>
   (typeof v === 'string' && v.length > 0) || (typeof v === 'number' && Number.isFinite(v));
 const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const nullablePositiveInt = (v: unknown) =>
+  v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1);
 
 type Rule = [(v: unknown) => boolean, string];
 const RULES: Record<string, Rule> = {
   convertOnUpload: [isBool, 'must be a boolean'],
+  lossless: [isBool, 'must be a boolean'],
   keepIfLarger: [isBool, 'must be a boolean'],
+  metadata: [(v) => v === 'strip' || v === 'keep-icc', "must be 'strip' or 'keep-icc'"],
   quality: [
     (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100,
     'must be an integer between 1 and 100',
@@ -59,10 +88,13 @@ const RULES: Record<string, Rule> = {
     (v) => Array.isArray(v) && v.every(isFolderRef),
     'must be an array of folder names or ids',
   ],
+  maxWidth: [nullablePositiveInt, 'must be a positive integer or null'],
+  maxHeight: [nullablePositiveInt, 'must be a positive integer or null'],
 };
 const ratio = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1;
 
 const CONFIG_ONLY_RULES: Record<string, Rule> = {
+  effort: [(v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 6, 'must be an integer between 0 and 6'],
   maxSyncMB: [positive, 'must be a positive number'],
   maxSyncMegapixels: [positive, 'must be a positive number'],
   concurrency: [(v) => Number.isInteger(v) && (v as number) >= 1, 'must be a positive integer'],
@@ -108,7 +140,7 @@ export async function readSettingsView(strapi: any) {
   return {
     settings: pick(effective),
     defaults: pick(config),
-    overridden: STORE_KEYS.filter((k) => stored[k] !== undefined && stored[k] !== null),
+    overridden: STORE_KEYS.filter((k) => stored[k] !== undefined),
   };
 }
 
@@ -118,6 +150,10 @@ export async function readUploadDefaults(strapi: any) {
   return {
     convertOnUpload: effective.convertOnUpload,
     quality: effective.quality,
+    lossless: effective.lossless,
+    metadata: effective.metadata,
+    maxWidth: effective.maxWidth,
+    maxHeight: effective.maxHeight,
     excludedFolders: effective.excludedFolders,
   };
 }
@@ -141,7 +177,7 @@ export async function resolveSettings(strapi: any): Promise<WebpifySettings> {
     (await strapi.store({ type: 'plugin', name: 'webpify', key: 'settings' }).get()) ?? {};
   const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...config };
   for (const key of STORE_KEYS) {
-    if (stored[key] !== undefined && stored[key] !== null) merged[key] = stored[key];
+    if (stored[key] !== undefined) merged[key] = stored[key];
   }
   return merged as unknown as WebpifySettings;
 }

@@ -44,3 +44,11 @@ An Original eligible for bulk conversion: a PNG, JPG, or JPEG file not in an exc
 **Bulk conversion**:
 A background job that creates WebP copies for existing Originals in the Media Library and migrates their usages.
 _Avoid_: Migration, batch job
+
+**Conversion options**:
+The settings that shape one conversion: quality, lossless for PNG **Originals**, metadata handling, and maximum dimensions. Defaults come from plugin settings; an upload or a **Bulk conversion** can override them for all of its files.
+_Avoid_: Preset, profile, per-file settings
+
+**Comparison**:
+An on-demand side-by-side or slider view of an image before and after conversion with the current **Conversion options**, rendered by the real converter. It saves nothing.
+_Avoid_: Preview (on its own), diff

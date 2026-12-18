@@ -42,9 +42,10 @@ npm run develop
 
 ## What It Does
 
-1. **Upload-time conversion:** Converts uploaded PNG/JPEG images to WebP before Strapi persists them (including generated responsive formats like `thumbnail`, `small`, `medium`, `large`). No Original is kept and no Pair is created. In the upload modal (Strapi v4 and Strapi v5 legacy modal), editors get a top strip (`Convert to WebP` toggle, file count, estimated savings, quality & remember-choice menu) and per-file `WEBP` / `ORIGINAL` badges.
-2. **Bulk conversion & Pairs:** Lists existing Media Library **Candidates** (PNG/JPEG files not in excluded folders and not yet paired), creates a separate **WebP copy** for each selected **Original**, and performs **Usage migration** across media fields (single/multiple, components, dynamic zones, i18n, draft & publish) and in-text URLs (richtext HTML/Markdown, Strapi v5 `blocks`, JSON). Originals stay intact as **Pairs** so editors can inspect usages, **Re-migrate**, **Revert**, or delete unused files when ready.
-3. **Production-safe execution:** Runs with `concurrency: 1`, V8 heap-usage pause/resume guard, and database-backed single-runner locking across multiple pods — no Redis required (see [ADR-0005](docs/adr/0005-db-only-coordination-no-redis.md)).
+1. **Upload-time conversion & ⚙ menu:** Converts uploaded PNG/JPEG images to WebP before Strapi persists them (including generated responsive formats like `thumbnail`, `small`, `medium`, `large`). No Original is kept and no Pair is created. On Strapi v5, the new Media Library is the default: it shows no strip, menu, or **Comparison**, and its uploads (Media Library, Content Manager media fields, Blocks drop zone, crop "save as copy") use server defaults. In the upload modal (Strapi v4, or Strapi v5 when opting into the legacy modal with `features.useLegacyMediaLibrary`), editors get a top strip (`Convert to WebP` toggle, file count, estimated savings), per-file `WEBP` / `ORIGINAL` badges, and an extended **⚙ menu** to override **Conversion options** (quality, PNG lossless, metadata handling, maximum dimensions) for the whole upload with an optional "Remember for next upload" preference.
+2. **Comparison:** Available from any upload card marked `WEBP` and from any Bulk conversion **Candidate**. Opens an on-demand **Comparison** dialog rendered by the real server converter with a slider view (default) and side-by-side tab, Fit / 100% / 200% zoom, real size/savings/resolution/notice stats, and live **Conversion options** controls. It saves nothing.
+3. **Bulk conversion & Pairs:** Lists existing Media Library **Candidates** (PNG/JPEG files not in excluded folders and not yet paired). Clicking **Start** opens a **bulk start dialog** where operators can override **Conversion options** for that job (stored with the job record so they survive pause, resume, and restarts). For each selected **Original**, the job creates a separate **WebP copy** (bypassing Strapi's own `sizeOptimization` so lossless VP8L and custom-quality WebP outputs are not re-encoded at quality 80) and performs **Usage migration** across media fields (single/multiple, components, dynamic zones, i18n, draft & publish) and in-text URLs (richtext HTML/Markdown, Strapi v5 `blocks`, JSON). Originals stay intact as **Pairs** so editors can inspect usages, **Re-migrate**, **Revert**, or delete unused files when ready.
+4. **Production-safe execution:** Enforces `maxSyncMB` / `maxSyncMegapixels` limits on upload-time conversion, Bulk conversion, and Comparison previews, and runs bulk jobs with `concurrency: 1`, V8 heap-usage pause/resume guard, and database-backed single-runner locking across multiple pods — no Redis required (see [ADR-0005](docs/adr/0005-db-only-coordination-no-redis.md)).
 
 ## Configuration
 
@@ -58,10 +59,15 @@ export default () => ({
       // --- Admin-editable defaults (can be overridden in Settings -> Webpify) ---
       convertOnUpload: true,
       quality: 80,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
       excludedFolders: [],
       keepIfLarger: false,
 
-      // --- Ops limits (config-only, never exposed or editable in Admin) ---
+      // --- Ops limits & encoder settings (config-only, never exposed or editable in Admin) ---
+      effort: 4,
       maxSyncMB: 10,
       maxSyncMegapixels: 40,
       concurrency: 1,
@@ -93,18 +99,23 @@ Values saved from **Settings → Webpify** are stored in Strapi's plugin store a
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `convertOnUpload` | `boolean` | `true` | Convert PNG/JPEG uploads to WebP by default when no per-file override is provided. |
-| `quality` | `number` (`1`–`100`) | `80` | Integer WebP encoding quality passed to `sharp`. |
+| `quality` | `number` (`1`–`100`) | `80` | Integer WebP encoding quality passed to `sharp`. Ignored for PNG **Originals** when `lossless` is `true`. |
+| `lossless` | `boolean` | `false` | When `true`, encodes PNG **Originals** as lossless WebP (ignoring `quality`). JPEG **Originals** always stay lossy. |
+| `metadata` | `'strip' \| 'keep-icc'` | `'strip'` | Metadata handling. `'strip'` removes all metadata; `'keep-icc'` preserves the ICC colour profile (e.g. Display P3) while always stripping EXIF and GPS data. |
+| `maxWidth` | `number \| null` (integer `>= 1`) | `null` | Optional maximum output width in pixels. Keeps aspect ratio and never enlarges smaller images. At upload time, resizing is permanent because no Original is kept. |
+| `maxHeight` | `number \| null` (integer `>= 1`) | `null` | Optional maximum output height in pixels. Keeps aspect ratio and never enlarges smaller images. At upload time, resizing is permanent because no Original is kept. |
 | `excludedFolders` | `Array<string \| number>` | `[]` | Media Library folder names or numeric IDs. Subfolders of an excluded folder are automatically excluded as well. |
-| `keepIfLarger` | `boolean` | `false` | When `false`, keeps the original format if the WebP output would be larger than the input. |
+| `keepIfLarger` | `boolean` | `false` | When `false`, keeps the original format if the final WebP output would be larger than the input. |
 
-### Ops Limits (Config-Only)
+### Ops Limits & Encoder Settings (Config-Only)
 
-Ops limits are validated at Strapi startup and cannot be viewed or modified from the Admin panel.
+Config-only options are validated at Strapi startup and cannot be viewed or modified from the Admin panel.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `maxSyncMB` | `number` | `10` | Maximum file size (MB) converted synchronously at upload time. Larger files are skipped without failing the upload. |
-| `maxSyncMegapixels` | `number` | `40` | Maximum image pixel count (megapixels) converted synchronously at upload time. Larger images are skipped cleanly. |
+| `effort` | `number` (integer `0`–`6`) | `4` | WebP encoder compression effort passed to `sharp` (`0` = fastest, `6` = smallest/slowest). Config-only so CPU cost stays an operator decision. |
+| `maxSyncMB` | `number` | `10` | Maximum file size (MB) allowed for upload-time conversion, Bulk conversion (skipped with reason `threshold`), and Comparison previews. Larger files are skipped without failing. |
+| `maxSyncMegapixels` | `number` | `40` | Maximum image pixel count (megapixels) allowed for upload-time conversion, Bulk conversion (skipped with reason `threshold`), and Comparison previews. Larger images are skipped cleanly. |
 | `concurrency` | `number` (integer `>= 1`) | `1` | Number of files processed concurrently inside a bulk conversion job. |
 | `delayBetweenFilesMs` | `number` (`>= 0`) | `200` | Pause in milliseconds between bulk-converted files to keep the event loop responsive. |
 | `heapPauseRatio` | `number` (`0`–`1`) | `0.7` | V8 heap usage ratio (`used / heap_size_limit`) at which a running bulk job automatically pauses (`pauseReason: 'heap'`). |
@@ -123,13 +134,75 @@ Ops limits are validated at Strapi startup and cannot be viewed or modified from
 
 ## RBAC Permissions
 
-Webpify registers three Admin RBAC actions under **Settings → Roles → Plugins → Webpify**:
+Webpify registers four Admin RBAC actions under **Settings → Roles → Plugins → Webpify**:
 
 | Action UID | Access Granted |
 |---|---|
-| `plugin::webpify.read` | View Bulk conversion **Candidates**, job progress, and **Pairs** (`GET /candidates`, `GET /jobs/:id`, `GET /pairs`). |
-| `plugin::webpify.convert` | Start, pause, resume, and cancel bulk jobs; **Re-migrate**, **Revert**, and delete unused Pair files (`POST /jobs`, `POST /jobs/:id/*`, `POST /pairs/*`, `DELETE /pairs/:id/files/:side`). |
+| `plugin::webpify.read` | View Bulk conversion **Candidates**, job progress, and **Pairs** (`GET /candidates`, `GET /jobs`, `GET /jobs/:id`, `GET /pairs`). |
+| `plugin::webpify.convert` | Start, pause, resume, and cancel bulk jobs; **Re-migrate** and **Revert** Pairs (`POST /jobs`, `POST /jobs/:id/*`, `POST /pairs/:id/revert`, `POST /pairs/:id/remigrate`). |
+| `plugin::webpify.delete` | Permanently delete unused **Pair** files (`POST /pairs/delete`, and `DELETE /pairs/:id/files/:side` in Strapi v5). Without this permission, delete actions in the Pairs view are disabled. |
 | `plugin::webpify.settings` | View, update, and reset plugin settings in **Settings → Webpify** (`GET /settings`, `PUT /settings`, `DELETE /settings`). |
+
+## Preview Endpoint (Comparison)
+
+Both Strapi v4 and Strapi v5 expose the same Admin route for rendering a **Comparison** preview without saving any media record, file, or **Pair**:
+
+- **Route:** `POST /webpify/preview`
+- **Permission:** `plugin::upload.assets.create` (returns `403` without it)
+- **Limits:** Enforces the same `maxSyncMB` and `maxSyncMegapixels` limits as upload-time conversion.
+
+### Request
+
+Provide **either** one uploaded file **or** an existing Media Library file ID (providing both or neither returns `400`):
+
+- **File mode** (`multipart/form-data`):
+  - `file`: single image file
+  - Optional **Conversion options** as form fields: `quality` (`1`–`100`), `lossless` (`true` | `false`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (positive integer or empty/`null`), `maxHeight` (positive integer or empty/`null`)
+- **ID mode** (`application/json` or `multipart/form-data`):
+  - `fileId`: positive integer ID of an existing Media Library file (read through the same local/HTTP path used by bulk conversion; returns `404` if not found)
+  - Optional **Conversion options**: `quality` (`1`–`100`), `lossless` (`boolean`), `metadata` (`"strip"` | `"keep-icc"`), `maxWidth` (`number | null`), `maxHeight` (`number | null`)
+
+Omitted Conversion options fall back to the resolved plugin settings (`keepIfLarger` always comes from plugin settings).
+
+### Response (`200 OK`, `application/json`)
+
+When converted:
+
+```json
+{
+  "data": {
+    "status": "converted",
+    "image": "data:image/webp;base64,...",
+    "mime": "image/webp",
+    "originalBytes": 48210,
+    "outputBytes": 14320,
+    "width": 1200,
+    "height": 900,
+    "mode": "lossy",
+    "quality": 80,
+    "skipReason": null
+  }
+}
+```
+
+When skipped (`skipReason` is `"larger"`, `"threshold"`, or `"unsupported"`):
+
+```json
+{
+  "data": {
+    "status": "skipped",
+    "image": null,
+    "mime": null,
+    "originalBytes": 48210,
+    "outputBytes": null,
+    "width": null,
+    "height": null,
+    "mode": "lossy",
+    "quality": 80,
+    "skipReason": "threshold"
+  }
+}
+```
 
 ## Usage Migration, Lifecycle Hooks & `afterMigrate`
 
@@ -208,18 +281,23 @@ Webpify is designed so it **never blocks or breaks uploads**:
 - **Unsupported formats:** GIF, SVG, WebP, PDF, video, and other non-PNG/JPEG files pass through untouched.
 - **Excluded folders:** Files uploaded into an excluded folder (or any of its subfolders) are not converted at upload time and are excluded from Bulk conversion Candidates.
 - **Missing `plugin::webpify.settings` permission:** Editors without settings permission cannot view or change global defaults, while upload-time conversion continues to apply the server-configured defaults cleanly.
-- **Strapi v5 new Media Library vs. legacy modal:** Strapi v5's new Media Library does not inject the custom DOM strip or per-file badges; uploads seamlessly follow the configured/saved default. The upload modal strip and per-file `WEBP`/`ORIGINAL` badges attach in Strapi v4 and Strapi v5's legacy upload modal. If a card cannot be matched to its picked `File`, its badge is omitted; if the strip cannot attach, the server default applies.
-- **REST `/api/upload` and programmatic uploads:** Strapi's REST `/api/upload` schema strips unknown `fileInfo` keys, so REST and programmatic uploads follow the configured/saved `convertOnUpload` and `quality` defaults. Per-file overrides apply to Admin UI uploads only (see [ADR-0004](docs/adr/0004-upload-choice-via-request-interception.md)).
+- **Strapi v5 new Media Library vs. legacy modal:** Strapi v5's new Media Library is the default and has no pre-upload modal. Webpify skips attaching its upload-modal module while the new Media Library is active: it shows no strip, menu, or **Comparison**, and its uploads (Media Library, Content Manager media fields, Blocks drop zone, crop "save as copy") use server defaults. Teams that want the upload modal UI on Strapi v5 can opt into the legacy modal with `features.useLegacyMediaLibrary`. In Strapi v4 and Strapi v5's legacy upload modal, if a card cannot be matched to its picked `File`, its badge is omitted; if the strip cannot attach, the server default applies.
+- **REST `/api/upload` and programmatic uploads:** Strapi's REST `/api/upload` schema strips unknown `fileInfo` keys, so REST and programmatic uploads follow the configured/saved `convertOnUpload` and **Conversion options** defaults. Per-file overrides apply to Admin UI uploads only (see [ADR-0004](docs/adr/0004-upload-choice-via-request-interception.md)).
 - **Replace media:** Replacing an existing file in the Media Library is **never** converted; the replacement keeps its own format and logs skip reason `replace`.
-- **Size and pixel limits:** Uploads exceeding `maxSyncMB` or `maxSyncMegapixels` are uploaded in their original format rather than failing or risking OOM.
+- **Size and pixel limits:** Uploads exceeding `maxSyncMB` or `maxSyncMegapixels` are uploaded in their original format rather than failing or risking OOM; Bulk conversion skips over-threshold **Originals** with reason `threshold`.
 
 ## Out of Scope
 
-The following are intentionally out of scope (see [spec #2](https://github.com/batuky/strapi-plugin-webpify/issues/2)):
+The following are intentionally out of scope (see [spec #2](https://github.com/batuky/strapi-plugin-webpify/issues/2) and [spec #31](https://github.com/batuky/strapi-plugin-webpify/issues/31)):
 
 - Content-hash duplicate detection.
 - AVIF or target formats other than WebP.
-- Converting GIF or SVG files.
+- Converting GIF, TIFF, or SVG files.
+- Separate quality values per input format (`pngQuality` / `jpegQuality`) or near-lossless mode.
+- Keeping full EXIF / GPS metadata (only ICC colour profiles can be kept via `metadata: 'keep-icc'`).
+- Upload modal UI, preference store, or request interception in Strapi v5's new Media Library.
+- Streaming or file-path based conversion, job retention/cleanup, cron or CLI triggers, Content-API (API token) routes, and job-finished notifications.
+- Additional admin languages beyond English and Turkish.
 - Intercepting or blocking Strapi's built-in Media Library delete flow.
 - Automatic deletion of Originals (deletion is always an explicit user action).
 - Redis or external queue/lock infrastructure.

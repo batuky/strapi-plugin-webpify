@@ -11,7 +11,7 @@ const BASE = `/${PLUGIN_ID}`;
 export function BulkPage() {
   const { formatMessage } = useIntl();
   const { get, post } = useFetchClient();
-  const { allowedActions } = useRBAC({ canConvert: PERMISSIONS.convert });
+  const { allowedActions } = useRBAC({ canConvert: PERMISSIONS.convert, canDelete: PERMISSIONS.delete });
   const t = (id: string) => formatMessage({ id: getTranslation(id) });
 
   const bulkApi = useMemo<BulkApi>(
@@ -23,6 +23,12 @@ export function BulkPage() {
       },
       async jobs() {
         return (await get(`${BASE}/jobs`)).data.data;
+      },
+      async defaults() {
+        return (await get(`${BASE}/upload-defaults`)).data.data;
+      },
+      async preview(body) {
+        return (await post(`${BASE}/preview`, body)).data.data;
       },
       async start(body) {
         return (await post(`${BASE}/jobs`, body)).data.data;
@@ -79,7 +85,7 @@ export function BulkPage() {
             </Tabs.Content>
             <Tabs.Content value="pairs">
               <Box paddingTop={4}>
-                <PairsView api={pairsApi} canConvert={allowedActions.canConvert} />
+                <PairsView api={pairsApi} canConvert={allowedActions.canConvert} canDelete={allowedActions.canDelete} />
               </Box>
             </Tabs.Content>
           </Tabs.Root>

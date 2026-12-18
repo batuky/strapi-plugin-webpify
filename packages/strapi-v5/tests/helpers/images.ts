@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import sharp from 'sharp';
 
 /** Deterministic noisy raster so encoders cannot shrink it to nothing. */
@@ -62,7 +64,17 @@ export function makeSvg(): Buffer {
   );
 }
 
-export async function imageInfo(buf: Buffer): Promise<{ format?: string; width?: number; height?: number }> {
+export function readIccExifFixture(): Buffer {
+  return fs.readFileSync(path.resolve(__dirname, '../../../core/tests/fixtures/p3-exif-gps.jpg'));
+}
+
+export async function imageInfo(buf: Buffer): Promise<{
+  format?: string;
+  width?: number;
+  height?: number;
+  icc?: Buffer;
+  exif?: Buffer;
+}> {
   const m = await sharp(buf).metadata();
-  return { format: m.format, width: m.width, height: m.height };
+  return { format: m.format, width: m.width, height: m.height, icc: m.icc, exif: m.exif };
 }

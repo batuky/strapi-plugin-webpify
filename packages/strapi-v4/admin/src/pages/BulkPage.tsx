@@ -8,6 +8,10 @@ import {
   Flex,
   HeaderLayout,
   Main,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalLayout,
   NumberInput,
   SingleSelect,
   SingleSelectOption,
@@ -16,18 +20,26 @@ import {
   Td,
   Th,
   Thead,
+  ToggleInput,
   Tr,
   Typography,
 } from '@strapi/design-system';
 import { CheckPagePermissions, useFetchClient, useNotification, useRBAC } from '@strapi/helper-plugin';
 import { PERMISSIONS, getTrad } from '../pluginId';
 import PairsView from '../components/PairsView';
+import {
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonOptions,
+  type ComparisonPreviewResult,
+} from '../components/comparison-dialog';
 
 interface Candidate {
   id: number;
   name: string;
   mime: string;
   size: number;
+  url?: string;
   folderPath: string;
 }
 
@@ -46,13 +58,31 @@ interface Job {
   items: JobItem[];
 }
 
+type MetadataMode = 'strip' | 'keep-icc';
+
+interface ConversionOptions {
+  quality: number;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
+}
+
+const DEFAULT_CONVERSION_OPTIONS: ConversionOptions = {
+  quality: 80,
+  lossless: false,
+  metadata: 'strip',
+  maxWidth: null,
+  maxHeight: null,
+};
+
 const PAGE_SIZE = 20;
 const FINAL = ['completed', 'cancelled'];
 const KNOWN_REASONS = new Set(['missing', 'larger', 'paired']);
 
 const Page = () => {
   const { formatMessage } = useIntl();
-  const t = (id: string) => formatMessage({ id: getTrad(id) });
+  const t = (id: string, values?: Record<string, string | number>) => formatMessage({ id: getTrad(id) }, values);
   const toggleNotification = useNotification();
   const { get, post } = useFetchClient();
   const { allowedActions } = useRBAC({ convert: PERMISSIONS.convert });
@@ -67,7 +97,23 @@ const Page = () => {
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [job, setJob] = useState<Job | null>(null);
+  const [startTarget, setStartTarget] = useState<'selected' | 'all' | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [optQuality, setOptQuality] = useState<number | undefined>(DEFAULT_CONVERSION_OPTIONS.quality);
+  const [optLossless, setOptLossless] = useState<boolean>(DEFAULT_CONVERSION_OPTIONS.lossless);
+  const [optMetadata, setOptMetadata] = useState<MetadataMode>(DEFAULT_CONVERSION_OPTIONS.metadata);
+  const [optMaxWidth, setOptMaxWidth] = useState<number | undefined>(undefined);
+  const [optMaxHeight, setOptMaxHeight] = useState<number | undefined>(undefined);
+  const loadedDefaultsRef = useRef<ConversionOptions | null>(null);
+  const editedFieldsRef = useRef<Set<keyof ConversionOptions>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  /**
+   * Conversion options edited in the Candidate Comparison dialog are retained
+   * for the session so they pre-fill subsequent Comparison dialogs and the
+   * Bulk conversion start dialog (overriding settings defaults until a job starts).
+   */
+  const triedOptionsRef = useRef<ConversionOptions | null>(null);
+  const comparisonRef = useRef<ComparisonDialogHandle | null>(null);
 
   const filters = { type: type || undefined, folder, minSize, maxSize };
 
@@ -121,12 +167,122 @@ const Page = () => {
     return () => {
       active = false;
       clearTimeout(timer.current);
+      comparisonRef.current?.close();
+      comparisonRef.current = null;
     };
   }, [get, poll]);
+
+  const fetchServerDefaults = async (): Promise<ConversionOptions | null> => {
+    try {
+      const res = await get('/webpify/upload-defaults');
+      const base: Partial<ConversionOptions> | undefined = res.data?.data;
+      if (!base || typeof base !== 'object') return null;
+      return {
+        quality: base.quality ?? DEFAULT_CONVERSION_OPTIONS.quality,
+        lossless: base.lossless ?? DEFAULT_CONVERSION_OPTIONS.lossless,
+        metadata: base.metadata ?? DEFAULT_CONVERSION_OPTIONS.metadata,
+        maxWidth: base.maxWidth ?? DEFAULT_CONVERSION_OPTIONS.maxWidth,
+        maxHeight: base.maxHeight ?? DEFAULT_CONVERSION_OPTIONS.maxHeight,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveInitialOptions = async (): Promise<ConversionOptions> => {
+    if (triedOptionsRef.current) {
+      return { ...triedOptionsRef.current };
+    }
+    return (await fetchServerDefaults()) ?? { ...DEFAULT_CONVERSION_OPTIONS };
+  };
+
+  const openComparison = async (candidate: Candidate) => {
+    const initial = await resolveInitialOptions();
+    comparisonRef.current?.close();
+    comparisonRef.current = openComparisonDialog({
+      fileName: candidate.name,
+      originalUrl: candidate.url ?? '',
+      options: initial,
+      renderPreview: async (opts: ComparisonOptions): Promise<ComparisonPreviewResult> => {
+        const res = await post('/webpify/preview', { fileId: candidate.id, ...opts });
+        return res.data.data;
+      },
+      onOptionsChange: (opts) => {
+        triedOptionsRef.current = { ...opts };
+      },
+      onClose: () => {
+        comparisonRef.current = null;
+      },
+      t: (key, values) => {
+        const mapped =
+          key === 'comparison.notice.larger'
+            ? 'comparison.bulk.notice.larger'
+            : key === 'comparison.options.maxDimensions.hint'
+              ? 'bulk.startDialog.maxDimensions.hint'
+              : key;
+        return t(mapped, values);
+      },
+    });
+  };
+
+  const openStartDialog = async (target: 'selected' | 'all') => {
+    const loaded = await fetchServerDefaults();
+    const initial = triedOptionsRef.current
+      ? { ...triedOptionsRef.current }
+      : (loaded ?? { ...DEFAULT_CONVERSION_OPTIONS });
+    loadedDefaultsRef.current = loaded;
+    const preEdited = new Set<keyof ConversionOptions>();
+    if (!loaded && triedOptionsRef.current) {
+      for (const key of ['quality', 'lossless', 'metadata', 'maxWidth', 'maxHeight'] as const) {
+        if (triedOptionsRef.current[key] !== DEFAULT_CONVERSION_OPTIONS[key]) preEdited.add(key);
+      }
+    }
+    editedFieldsRef.current = preEdited;
+    setOptQuality(initial.quality);
+    setOptLossless(initial.lossless);
+    setOptMetadata(initial.metadata);
+    setOptMaxWidth(initial.maxWidth ?? undefined);
+    setOptMaxHeight(initial.maxHeight ?? undefined);
+    setStartTarget(target);
+  };
+
+  const confirmStart = async () => {
+    if (!startTarget) return;
+    setStarting(true);
+    try {
+      const currentMaxWidth = optMaxWidth ?? null;
+      const currentMaxHeight = optMaxHeight ?? null;
+      const changed: Partial<ConversionOptions> = {};
+      const defaults = loadedDefaultsRef.current;
+      if (defaults) {
+        if (optQuality !== undefined && optQuality !== defaults.quality) changed.quality = optQuality;
+        if (optLossless !== defaults.lossless) changed.lossless = optLossless;
+        if (optMetadata !== defaults.metadata) changed.metadata = optMetadata;
+        if (currentMaxWidth !== defaults.maxWidth) changed.maxWidth = currentMaxWidth;
+        if (currentMaxHeight !== defaults.maxHeight) changed.maxHeight = currentMaxHeight;
+      } else {
+        const edited = editedFieldsRef.current;
+        if (edited.has('quality') && optQuality !== undefined) changed.quality = optQuality;
+        if (edited.has('lossless')) changed.lossless = optLossless;
+        if (edited.has('metadata')) changed.metadata = optMetadata;
+        if (edited.has('maxWidth')) changed.maxWidth = currentMaxWidth;
+        if (edited.has('maxHeight')) changed.maxHeight = currentMaxHeight;
+      }
+      const hasOptions = Object.keys(changed).length > 0;
+      const body: Record<string, unknown> =
+        startTarget === 'all' ? { all: true, filters } : { fileIds: [...selected] };
+      if (hasOptions) body.options = changed;
+      await start(body);
+      setStartTarget(null);
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const start = async (body: Record<string, unknown>) => {
     try {
       const res = await post('/webpify/jobs', body);
+      triedOptionsRef.current = null;
       setSelected(new Set());
       const createdId: number = res.data.data.id;
       setJob({
@@ -183,10 +339,10 @@ const Page = () => {
           tab === 'candidates' &&
           allowedActions.canConvert && (
             <Flex gap={2}>
-              <Button disabled={running || !selected.size} onClick={() => start({ fileIds: [...selected] })}>
+              <Button disabled={running || !selected.size} onClick={() => openStartDialog('selected')}>
                 {t('bulk.convertSelected')}
               </Button>
-              <Button variant="secondary" disabled={running || !total} onClick={() => start({ all: true, filters })}>
+              <Button variant="secondary" disabled={running || !total} onClick={() => openStartDialog('all')}>
                 {t('bulk.convertAll')}
               </Button>
             </Flex>
@@ -303,13 +459,14 @@ const Page = () => {
             </Box>
           )}
 
-          <Table colCount={4} rowCount={rows.length}>
+          <Table colCount={5} rowCount={rows.length}>
             <Thead>
               <Tr>
                 <Th />
                 <Th>{t('bulk.col.name')}</Th>
                 <Th>{t('bulk.col.type')}</Th>
                 <Th>{t('bulk.col.size')}</Th>
+                <Th>{t('bulk.col.actions')}</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -321,6 +478,11 @@ const Page = () => {
                   <Td>{f.name}</Td>
                   <Td>{f.mime}</Td>
                   <Td>{f.size} kB</Td>
+                  <Td>
+                    <Button variant="tertiary" onClick={() => void openComparison(f)}>
+                      {t('comparison.open')}
+                    </Button>
+                  </Td>
                 </Tr>
               ))}
             </Tbody>
@@ -340,6 +502,101 @@ const Page = () => {
           )}
         </Flex>
       </ContentLayout>
+
+      {startTarget && (
+        <ModalLayout onClose={() => setStartTarget(null)} labelledBy="webpify-start-modal-title">
+          <ModalHeader>
+            <Typography fontWeight="bold" id="webpify-start-modal-title">
+              {t('bulk.startDialog.title')}
+            </Typography>
+          </ModalHeader>
+          <ModalBody>
+            <Flex direction="column" alignItems="stretch" gap={4}>
+              <Typography>
+                {startTarget === 'all'
+                  ? t('bulk.startDialog.descriptionAll', { count: total })
+                  : t('bulk.startDialog.description', { count: selected.size })}
+              </Typography>
+              <NumberInput
+                name="bulkQuality"
+                label={t('settings.quality.label')}
+                hint={t('settings.quality.hint')}
+                value={optQuality}
+                onValueChange={(v: number | undefined) => {
+                  editedFieldsRef.current.add('quality');
+                  setOptQuality(v);
+                }}
+              />
+              <ToggleInput
+                name="bulkLossless"
+                label={t('settings.lossless.label')}
+                hint={t('settings.lossless.hint')}
+                onLabel={t('settings.on')}
+                offLabel={t('settings.off')}
+                checked={optLossless}
+                onChange={(e: any) => {
+                  editedFieldsRef.current.add('lossless');
+                  setOptLossless(e.target.checked);
+                }}
+              />
+              <SingleSelect
+                name="bulkMetadata"
+                label={t('settings.metadata.label')}
+                hint={t('settings.metadata.hint')}
+                value={optMetadata}
+                onChange={(v: string) => {
+                  editedFieldsRef.current.add('metadata');
+                  setOptMetadata(v as MetadataMode);
+                }}
+              >
+                <SingleSelectOption value="strip">{t('settings.metadata.strip')}</SingleSelectOption>
+                <SingleSelectOption value="keep-icc">{t('settings.metadata.keepIcc')}</SingleSelectOption>
+              </SingleSelect>
+              <Flex direction="column" alignItems="stretch" gap={2}>
+                <Flex gap={4}>
+                  <Box flex="1">
+                    <NumberInput
+                      name="bulkMaxWidth"
+                      label={t('settings.maxWidth.label')}
+                      value={optMaxWidth}
+                      onValueChange={(v: number | undefined) => {
+                        editedFieldsRef.current.add('maxWidth');
+                        setOptMaxWidth(v);
+                      }}
+                    />
+                  </Box>
+                  <Box flex="1">
+                    <NumberInput
+                      name="bulkMaxHeight"
+                      label={t('settings.maxHeight.label')}
+                      value={optMaxHeight}
+                      onValueChange={(v: number | undefined) => {
+                        editedFieldsRef.current.add('maxHeight');
+                        setOptMaxHeight(v);
+                      }}
+                    />
+                  </Box>
+                </Flex>
+                <Typography variant="pi" textColor="neutral600">
+                  {t('bulk.startDialog.maxDimensions.hint')}
+                </Typography>
+              </Flex>
+            </Flex>
+          </ModalBody>
+          <ModalFooter
+            startActions={
+              <Button variant="tertiary" disabled={starting} onClick={() => setStartTarget(null)}>
+                {t('bulk.startDialog.cancel')}
+              </Button>
+            }
+            endActions={
+              <Button disabled={starting} loading={starting} onClick={confirmStart}>
+                {t('bulk.startDialog.confirm')}
+              </Button>
+            }
+          />
+        </ModalLayout>
+      )}
     </Main>
   );
 };

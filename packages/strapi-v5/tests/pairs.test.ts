@@ -257,21 +257,46 @@ describe('pairs view, delete, revert, and re-migrate', () => {
     }
   });
 
-  it('enforces read permission for listing pairs and convert permission for delete, revert, and re-migrate', async () => {
+  it('enforces read for listing, convert for revert/re-migrate, and delete for pair file deletion', async () => {
+    const perms = await app.admin.get('/admin/permissions');
+    expect(perms.status).toBe(200);
+    const permBody = JSON.stringify(perms.body);
+    for (const action of ['read', 'convert', 'delete', 'settings']) {
+      expect(permBody).toContain(`plugin::webpify.${action}`);
+    }
+
     const readOnly = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
     const convertOnly = await app.createAdminClient([{ action: 'plugin::webpify.convert' }]);
 
     expect((await readOnly.get('/webpify/pairs')).status).toBe(200);
     expect((await convertOnly.get('/webpify/pairs')).status).toBe(403);
 
-    const pairs = (await app.admin.get('/webpify/pairs?pageSize=100')).body.data;
-    const pair = pairs[0];
-    expect(pair).toBeTruthy();
+    const png = await makePng(128, 128);
+    const rbacA = await upload('rbac-a.png', png, 'image/png');
+    const rbacB = await upload('rbac-b.png', png, 'image/png');
+    await runJob({ fileIds: [rbacA.id, rbacB.id] });
 
-    expect((await readOnly.delete(`/webpify/pairs/${pair.id}/files/original`)).status).toBe(403);
-    expect((await readOnly.post('/webpify/pairs/delete', { fileIds: [pair.original.id] })).status).toBe(403);
-    expect((await readOnly.post(`/webpify/pairs/${pair.id}/revert`)).status).toBe(403);
-    expect((await readOnly.post(`/webpify/pairs/${pair.id}/remigrate`)).status).toBe(403);
+    const pairs = (await app.admin.get('/webpify/pairs?pageSize=100')).body.data;
+    const pairA = pairs.find((p: any) => p.original.id === rbacA.id);
+    const pairB = pairs.find((p: any) => p.original.id === rbacB.id);
+    expect(pairA).toBeTruthy();
+    expect(pairB).toBeTruthy();
+
+    expect((await readOnly.delete(`/webpify/pairs/${pairA.id}/files/original`)).status).toBe(403);
+    expect((await readOnly.post('/webpify/pairs/delete', { fileIds: [pairA.original.id] })).status).toBe(403);
+    expect((await readOnly.post(`/webpify/pairs/${pairA.id}/revert`)).status).toBe(403);
+    expect((await readOnly.post(`/webpify/pairs/${pairA.id}/remigrate`)).status).toBe(403);
+
+    // Role with convert but not delete: 403 on both delete routes, allowed to re-migrate and revert.
+    expect((await convertOnly.delete(`/webpify/pairs/${pairA.id}/files/original`)).status).toBe(403);
+    expect((await convertOnly.post('/webpify/pairs/delete', { fileIds: [pairA.original.id] })).status).toBe(403);
+    expect((await app.files()).some((f) => f.id === pairA.original.id)).toBe(true);
+    expect((await convertOnly.post(`/webpify/pairs/${pairA.id}/remigrate`)).status).toBe(200);
+    expect((await convertOnly.post(`/webpify/pairs/${pairA.id}/revert`)).status).toBe(200);
+
+    // Super Admin can delete.
+    expect((await app.admin.delete(`/webpify/pairs/${pairB.id}/files/original`)).status).toBe(200);
+    expect((await app.files()).some((f) => f.id === pairB.original.id)).toBe(false);
   });
 
   it('rejects inserting a second Pair for the same Original at the database level', async () => {

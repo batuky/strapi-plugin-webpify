@@ -2,6 +2,26 @@
 
 All notable changes to `@strapi-plugin-webpify/strapi-v4` (`1.x` track, npm dist-tag `strapi-v4`) and `@strapi-plugin-webpify/strapi-v5` (`2.x` track, npm dist-tag `latest`) are documented in this file.
 
+## v4 `1.2.0` / v5 `2.2.0`
+
+### Features
+
+- **Conversion options (`lossless`, `metadata`, `maxWidth`, `maxHeight`, and config-only `effort`):** Added PNG-only lossless WebP encoding (ignores quality for PNG **Originals** while keeping JPEG lossy), metadata handling (`strip` default or `keep-icc` to preserve ICC colour profiles while always dropping EXIF/GPS), optional aspect-ratio-preserving downscale limits (`maxWidth` / `maxHeight`, never upscaling, with a permanent-resize notice in **Settings → Webpify**), and config-only encoder `effort` (`0`–`6`, default `4`, validated at startup).
+- **Per-upload Conversion options menu (⚙):** Extended the upload modal strip's ⚙ menu (Strapi v4 and Strapi v5 legacy modal) with quality, PNG lossless, metadata, maximum dimensions, and "Remember for next upload", carrying the upload-wide choice in `fileInfo.webpify`.
+- **Bulk conversion start dialog & persisted job options:** Added a start dialog in the Bulk conversion view so operators can override **Conversion options** per job; chosen options are stored on the job record (`ADR-0005`) and survive pause, resume, and restarts. Bulk-uploaded **WebP copies** bypass Strapi's own `sizeOptimization` so lossless and custom-quality outputs are not re-encoded at quality 80.
+- **Comparison dialog & preview endpoint (`POST /webpify/preview`):** Added an on-demand **Comparison** dialog (slider default + side-by-side tab, Fit / 100% / 200% zoom, live option editing, and real converter size, savings, and notice stats) accessible from upload cards marked `WEBP` and from Bulk conversion **Candidates**. Powered by `POST /webpify/preview` (`plugin::upload.assets.create`), supporting uploaded files and existing Media Library `fileId`s without persisting any media.
+
+### Changed
+
+- **Separate `plugin::webpify.delete` permission:** Deleting Pair files (`POST /webpify/pairs/delete` in v4 and v5, and `DELETE /webpify/pairs/:id/files/:side` in v5) now requires `plugin::webpify.delete` instead of `plugin::webpify.convert`, and delete actions in the Pairs view are disabled without it. Revert, Re-migrate, and bulk job actions stay under `plugin::webpify.convert`. **Upgrade note:** Existing roles holding only `plugin::webpify.convert` must be granted `plugin::webpify.delete` to keep deleting Pair files.
+- **Bulk conversion size & pixel limits:** Bulk conversion now enforces `maxSyncMB` and `maxSyncMegapixels`, skipping over-threshold **Originals** with reason `threshold` rather than risking OOM.
+- **Strapi v5 new Media Library handling:** Skips attaching the legacy upload-modal module when Strapi v5's new Media Library is active (uploads continue using server defaults) and documents the `features.useLegacyMediaLibrary` opt-in.
+
+### Fixed
+
+- **Strapi v5 sidebar icon color:** Resolved Strapi design-system `fill` tokens (such as `neutral500`) via `ThemeContext` with a `currentColor` fallback so the Strapi v5 sidebar icon matches built-in navigation icons in light and dark themes instead of rendering black.
+- **Upload-card chip overlap (Strapi v4 and Strapi v5 legacy modal):** Moved the `WEBP`/`ORIGINAL` badge and `Compare` button into a footer row below the card body so they no longer overlap Strapi's checkbox, remove, and edit controls on the thumbnail.
+
 ## v4 `1.1.2`
 
 ### Changed

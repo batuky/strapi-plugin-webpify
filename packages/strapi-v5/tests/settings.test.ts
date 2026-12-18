@@ -16,10 +16,10 @@ describe('settings page API', () => {
   const png = async (name: string) => ({ buffer: await makePng(256, 256), filename: name, contentType: 'image/png' });
   const lastFile = async () => (await app.files()).at(-1)!;
 
-  it('registers the settings permission action', async () => {
+  it('registers the plugin permission actions', async () => {
     const res = await app.admin.get('/admin/permissions');
     const ids = JSON.stringify(res.body);
-    for (const a of ['read', 'convert', 'settings']) expect(ids).toContain(`plugin::webpify.${a}`);
+    for (const a of ['read', 'convert', 'delete', 'settings']) expect(ids).toContain(`plugin::webpify.${a}`);
   });
 
   it('opens with the config values and hides ops limits', async () => {
@@ -28,12 +28,16 @@ describe('settings page API', () => {
     expect(res.body.data.settings).toEqual({
       convertOnUpload: true,
       quality: 60,
+      lossless: false,
       excludedFolders: [],
       keepIfLarger: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
     });
     expect(res.body.data.defaults.quality).toBe(60);
     expect(res.body.data.overridden).toEqual([]);
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|heapPause|concurrency|delayBetween/);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|heapPause|concurrency|delayBetween|effort/);
   });
 
   it('role without the settings permission gets 403', async () => {
@@ -53,10 +57,22 @@ describe('settings page API', () => {
     expect(res.body.data).toEqual({
       convertOnUpload: true,
       quality: 60,
+      lossless: false,
+      metadata: 'strip',
+      maxWidth: null,
+      maxHeight: null,
       excludedFolders: [],
     });
-    expect(Object.keys(res.body.data).sort()).toEqual(['convertOnUpload', 'excludedFolders', 'quality']);
-    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|heapPause|concurrency/);
+    expect(Object.keys(res.body.data).sort()).toEqual([
+      'convertOnUpload',
+      'excludedFolders',
+      'lossless',
+      'maxHeight',
+      'maxWidth',
+      'metadata',
+      'quality',
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/maxSync|keepIfLarger|heapPause|concurrency|effort/);
 
     const denied = await app.createAdminClient([{ action: 'plugin::webpify.read' }]);
     expect((await denied.get('/webpify/upload-defaults')).status).toBe(403);
@@ -97,8 +113,24 @@ describe('settings page API', () => {
       { quality: 101 },
       { quality: 'high' },
       { convertOnUpload: 'yes' },
+      { lossless: 'yes' },
+      { lossless: 1 },
       { excludedFolders: 'a' },
       { keepIfLarger: 1 },
+      { maxWidth: 0 },
+      { maxWidth: -100 },
+      { maxWidth: 100.5 },
+      { maxWidth: '800' },
+      { maxHeight: 0 },
+      { maxHeight: -1 },
+      { maxHeight: 50.25 },
+      { maxHeight: true },
+      { metadata: 'all' },
+      { metadata: 'keep-exif' },
+      { metadata: '' },
+      { metadata: null },
+      { metadata: true },
+      { effort: 4 },
       { maxSyncMB: 1 },
       { heapPauseRatio: 0.8 },
       { lockTtlMs: 5000 },
@@ -106,6 +138,46 @@ describe('settings page API', () => {
       expect((await app.admin.put(URL_, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await app.admin.get(URL_)).body.data.overridden).toEqual([]);
+  });
+
+  it('stores, clears, and resets maxWidth and maxHeight', async () => {
+    const saved = await app.admin.put(URL_, { maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings).toMatchObject({ maxWidth: 1920, maxHeight: 1080 });
+    expect(saved.body.data.overridden).toEqual(expect.arrayContaining(['maxWidth', 'maxHeight']));
+
+    const cleared = await app.admin.put(URL_, { maxWidth: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: 1080 });
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings).toMatchObject({ maxWidth: null, maxHeight: null });
+    expect(reset.body.data.overridden).toEqual([]);
+  });
+
+  it('stores and resets metadata mode', async () => {
+    const saved = await app.admin.put(URL_, { metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.metadata).toBe('keep-icc');
+    expect(saved.body.data.overridden).toEqual(['metadata']);
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings.metadata).toBe('strip');
+    expect(reset.body.data.overridden).toEqual([]);
+  });
+
+  it('stores and resets lossless', async () => {
+    const saved = await app.admin.put(URL_, { lossless: true });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.settings.lossless).toBe(true);
+    expect(saved.body.data.overridden).toContain('lossless');
+
+    const reset = await app.admin.delete(URL_);
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.settings.lossless).toBe(false);
+    expect(reset.body.data.overridden).toEqual([]);
   });
 
   it('handles concurrent authenticated requests through the test helper without connection resets', async () => {
@@ -121,6 +193,13 @@ describe('settings page API', () => {
 describe('config validation', () => {
   it('refuses to boot with an invalid webpify config', async () => {
     await expect(bootApp({ webpify: { quality: 500 } })).rejects.toThrow(/quality/i);
+    await expect(bootApp({ webpify: { lossless: 'yes' } })).rejects.toThrow(/lossless/i);
+    await expect(bootApp({ webpify: { effort: -1 } })).rejects.toThrow(/effort/i);
+    await expect(bootApp({ webpify: { effort: 7 } })).rejects.toThrow(/effort/i);
+    await expect(bootApp({ webpify: { effort: 2.5 } })).rejects.toThrow(/effort/i);
+    await expect(bootApp({ webpify: { maxWidth: 0 } })).rejects.toThrow(/maxWidth/i);
+    await expect(bootApp({ webpify: { maxHeight: 1.5 } })).rejects.toThrow(/maxHeight/i);
+    await expect(bootApp({ webpify: { metadata: 'all' } })).rejects.toThrow(/metadata/i);
     await expect(bootApp({ webpify: { heapPauseRatio: 0.5, heapResumeRatio: 0.6 } })).rejects.toThrow(/heapResumeRatio/i);
   });
 });

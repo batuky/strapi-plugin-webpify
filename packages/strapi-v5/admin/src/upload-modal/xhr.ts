@@ -4,9 +4,15 @@
  * `/upload/files` and is deliberately left alone. Everything here is best-effort: any failure
  * lets the original request through untouched.
  */
+export type MetadataMode = 'strip' | 'keep-icc';
+
 export interface FileChoice {
   convert: boolean;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
 }
 
 export interface XhrWrapOptions {
@@ -37,7 +43,14 @@ export function annotateFormData(fd: FormData, choiceFor: XhrWrapOptions['choice
     changed = true;
     return JSON.stringify({
       ...info,
-      webpify: choice.convert ? { convert: true, quality: choice.quality } : { convert: false },
+      webpify: {
+        convert: choice.convert,
+        ...(choice.quality !== undefined ? { quality: choice.quality } : {}),
+        ...(choice.lossless !== undefined ? { lossless: choice.lossless } : {}),
+        ...(choice.metadata !== undefined ? { metadata: choice.metadata } : {}),
+        ...(choice.maxWidth !== undefined ? { maxWidth: choice.maxWidth } : {}),
+        ...(choice.maxHeight !== undefined ? { maxHeight: choice.maxHeight } : {}),
+      },
     });
   });
   if (!changed) return;

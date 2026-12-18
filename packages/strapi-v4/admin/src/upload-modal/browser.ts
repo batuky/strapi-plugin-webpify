@@ -10,6 +10,20 @@ const adminApi: UploadModalApi = {
     if (!res.ok) throw new Error(`${res.status} ${path}`);
     return res.json();
   },
+  async post(path, body) {
+    const base = (window as any).strapi?.backendURL ?? '';
+    const token = auth.getToken();
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+    if (!isForm) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers,
+      body: isForm ? (body as FormData) : JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${path}`);
+    return res.json();
+  },
 };
 
 const adminLocale = () => {

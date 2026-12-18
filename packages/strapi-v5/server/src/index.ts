@@ -1,8 +1,14 @@
-import { ensurePairUniqueIndex, type BulkConversionJob } from '@strapi-plugin-webpify/core';
+import {
+  ensurePairUniqueIndex,
+  pickConversionOptions,
+  validateConversionOptions,
+  type BulkConversionJob,
+} from '@strapi-plugin-webpify/core';
 import { createBulkJob } from './bulk';
 import { allCandidateIds, listCandidates, parseFilter, parsePage } from './candidates';
 import { contentTypes } from './content-types';
 import { deletePairFile, deletePairFiles, listPairs, remigratePair, revertPair } from './pairs';
+import { handlePreview } from './preview';
 import {
   DEFAULT_SETTINGS,
   readSettingsView,
@@ -14,7 +20,7 @@ import {
 import { installUploadHook } from './upload-hook';
 import { countUsages } from './usage';
 
-const ACTIONS = ['read', 'convert', 'settings'] as const;
+const ACTIONS = ['read', 'convert', 'delete', 'settings'] as const;
 
 const requires = (action: (typeof ACTIONS)[number]) => ({
   policies: [{ name: 'admin::hasPermissions', config: { actions: [`plugin::webpify.${action}`] } }],
@@ -65,12 +71,19 @@ export default {
           const fileIds = body.fileIds;
           const validIds = Array.isArray(fileIds) && fileIds.every((n: unknown) => Number.isInteger(n));
           if (body.all !== true && !validIds) return ctx.badRequest('Provide fileIds (integers) or all: true');
+          let options: Record<string, unknown> | undefined;
+          if (body.options !== undefined) {
+            const errors = validateConversionOptions(body.options);
+            if (errors.length) return ctx.badRequest('Invalid conversion options', { errors });
+            options = pickConversionOptions(body.options) as Record<string, unknown>;
+          }
           const filter = parseFilter(body.filter ?? {});
           const ids = body.all === true ? await allCandidateIds(strapi, filter) : (fileIds as number[]);
           const id = await bulk().create(ids, {
             all: body.all === true,
             fileIds: validIds ? fileIds : undefined,
             filter,
+            ...(options !== undefined ? { options } : {}),
           });
           ctx.status = 202;
           ctx.body = { data: await bulk().view(id) };
@@ -117,6 +130,11 @@ export default {
       async reset(ctx: any) {
         await resetSettings(strapi);
         ctx.body = { data: await readSettingsView(strapi) };
+      },
+    }),
+    preview: ({ strapi }: { strapi: any }) => ({
+      async render(ctx: any) {
+        await handlePreview(strapi, ctx);
       },
     }),
     pairs: ({ strapi }: { strapi: any }) => ({
@@ -169,8 +187,8 @@ export default {
         { method: 'POST', path: '/jobs/:id/resume', handler: 'bulk.resumeJob', config: requires('convert') },
         { method: 'POST', path: '/jobs/:id/cancel', handler: 'bulk.cancelJob', config: requires('convert') },
         { method: 'GET', path: '/pairs', handler: 'pairs.list', config: requires('read') },
-        { method: 'POST', path: '/pairs/delete', handler: 'pairs.deleteSelected', config: requires('convert') },
-        { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('convert') },
+        { method: 'POST', path: '/pairs/delete', handler: 'pairs.deleteSelected', config: requires('delete') },
+        { method: 'DELETE', path: '/pairs/:id/files/:side', handler: 'pairs.deleteFile', config: requires('delete') },
         { method: 'POST', path: '/pairs/:id/revert', handler: 'pairs.revert', config: requires('convert') },
         { method: 'POST', path: '/pairs/:id/remigrate', handler: 'pairs.remigrate', config: requires('convert') },
         {
@@ -178,6 +196,12 @@ export default {
           path: '/upload-defaults',
           handler: 'settings.uploadDefaults',
           config: { policies: [{ name: 'admin::hasPermissions', config: { actions: ['plugin::upload.read'] } }] },
+        },
+        {
+          method: 'POST',
+          path: '/preview',
+          handler: 'preview.render',
+          config: { policies: [{ name: 'admin::hasPermissions', config: { actions: ['plugin::upload.assets.create'] } }] },
         },
         { method: 'GET', path: '/settings', handler: 'settings.get', config: requires('settings') },
         { method: 'PUT', path: '/settings', handler: 'settings.update', config: requires('settings') },

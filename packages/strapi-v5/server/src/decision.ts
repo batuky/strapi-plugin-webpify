@@ -1,6 +1,12 @@
+import type { MetadataMode } from '@strapi-plugin-webpify/core';
+
 export interface UploadChoice {
   convert?: boolean;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
 }
 
 export type KeepReason = 'replace' | 'disabled' | 'excluded-folder';

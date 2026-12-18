@@ -1,11 +1,20 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildUrlMap, convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import {
+  buildUrlMap,
+  convertImage,
+  extractJobConversionOptions,
+  mergeConversionOptions,
+  readOriginalWithinLimit,
+  type ItemOutcome,
+  type ReadOriginalResult,
+} from '@strapi-plugin-webpify/core';
 import { isCandidate } from './candidates';
 import { FILE_UID, PAIR_UID } from './content-types';
 import { resolveSettings } from './settings';
 import { rewriteTextUsages } from './text-urls';
+import { markPassthroughUpload } from './upload-hook';
 import { moveUsages, resolveEntries, type Entry } from './usage';
 
 export type Direction = 'forward' | 'revert';
@@ -26,14 +35,36 @@ export interface MigrationReport {
 const webpName = (name: string) =>
   /\.(png|jpe?g)$/i.test(name) ? name.replace(/\.(png|jpe?g)$/i, '.webp') : `${name}.webp`;
 
-async function readOriginal(strapi: any, file: { url: string }): Promise<Buffer> {
-  if (/^https?:\/\//i.test(file.url)) {
-    const res = await fetch(file.url);
-    if (!res.ok) throw new Error(`Could not download ${file.url}: HTTP ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+const parseSizeKB = (size: unknown): number | undefined => {
+  if (typeof size === 'number' && Number.isFinite(size)) return size;
+  if (typeof size === 'string' && size.trim() !== '') {
+    const n = Number(size);
+    if (Number.isFinite(n)) return n;
   }
+  return undefined;
+};
+
+export async function readOriginalChecked(
+  strapi: any,
+  file: { url: string; size?: number | string | null },
+  maxSyncMB?: number,
+): Promise<ReadOriginalResult> {
   const publicDir = strapi.dirs?.static?.public ?? path.join(strapi.dirs.app.root, 'public');
-  return fs.promises.readFile(path.join(publicDir, file.url));
+  return readOriginalWithinLimit({
+    url: file.url,
+    sizeKB: parseSizeKB(file.size),
+    publicDir,
+    maxSyncMB,
+  });
+}
+
+export async function readOriginal(
+  strapi: any,
+  file: { url: string; size?: number | string | null },
+): Promise<Buffer> {
+  const res = await readOriginalChecked(strapi, file);
+  if (res.status !== 'ok') throw new Error('Unexpected threshold without maxSyncMB');
+  return res.buffer;
 }
 
 /**
@@ -46,6 +77,7 @@ export async function migrateFile(
   strapi: any,
   fileId: number,
   jobId: number | null,
+  jobParams?: Record<string, unknown>,
 ): Promise<ItemOutcome> {
   const original = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId }, populate: ['folder'] });
   if (!original) return { status: 'skipped', reason: 'missing' };
@@ -55,10 +87,20 @@ export async function migrateFile(
   if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
-  const result = await convertImage(await readOriginal(strapi, original), {
+  const effective = mergeConversionOptions(settings, extractJobConversionOptions(jobParams));
+  const loaded = await readOriginalChecked(strapi, original, settings.maxSyncMB);
+  if (loaded.status === 'threshold') return { status: 'skipped', reason: 'threshold' };
+  const result = await convertImage(loaded.buffer, {
     mime: original.mime,
-    quality: settings.quality,
+    quality: effective.quality,
+    lossless: effective.lossless,
+    effort: settings.effort,
     keepIfLarger: settings.keepIfLarger,
+    metadata: effective.metadata,
+    maxSyncMB: settings.maxSyncMB,
+    maxSyncMegapixels: settings.maxSyncMegapixels,
+    maxWidth: effective.maxWidth ?? undefined,
+    maxHeight: effective.maxHeight ?? undefined,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 
@@ -69,17 +111,22 @@ export async function migrateFile(
   try {
     const tmpFile = path.join(tmpDir, name.replace(/[\\/]/g, '_'));
     await fs.promises.writeFile(tmpFile, result.buffer);
-    [copy] = await uploadService.upload({
-      data: {
-        fileInfo: {
-          name,
-          alternativeText: original.alternativeText,
-          caption: original.caption,
-          folder: original.folder?.id ?? null,
+    const unmark = markPassthroughUpload(tmpFile);
+    try {
+      [copy] = await uploadService.upload({
+        data: {
+          fileInfo: {
+            name,
+            alternativeText: original.alternativeText,
+            caption: original.caption,
+            folder: original.folder?.id ?? null,
+          },
         },
-      },
-      files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
-    });
+        files: { path: tmpFile, name: path.basename(tmpFile), type: 'image/webp', size: result.buffer.length },
+      });
+    } finally {
+      unmark();
+    }
     const extra: Record<string, unknown> = {};
     if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
     if (original.locale !== undefined && original.locale !== null) extra.locale = original.locale;

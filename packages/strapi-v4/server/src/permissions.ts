@@ -2,6 +2,7 @@
 export const permissionActions = [
   { section: 'plugins', displayName: 'Read', uid: 'read', pluginName: 'webpify' },
   { section: 'plugins', displayName: 'Convert', uid: 'convert', pluginName: 'webpify' },
+  { section: 'plugins', displayName: 'Delete', uid: 'delete', pluginName: 'webpify' },
   { section: 'plugins', displayName: 'Settings', uid: 'settings', pluginName: 'webpify' },
 ];
 

@@ -8,11 +8,30 @@
  */
 import en from '../translations/en.json';
 import tr from '../translations/tr.json';
-import { buildBadge, buildStrip, paintBadge, type Strip, type StripView, type Translate } from './ui';
+import {
+  buildPreviewFormData,
+  openComparisonDialog,
+  type ComparisonDialogHandle,
+  type ComparisonPreviewResult,
+} from '../components/comparison-dialog';
+import {
+  buildBadge,
+  buildCardActions,
+  buildCompareButton,
+  buildStrip,
+  paintBadge,
+  paintCompareButton,
+  type MetadataMode,
+  type Strip,
+  type StripView,
+  type Translate,
+} from './ui';
 
 export interface UploadModalApi {
   /** Resolves with the parsed JSON body (Strapi's `{ data: ... }` envelope). */
   get(path: string): Promise<any>;
+  /** POSTs JSON or FormData to an admin-API path; resolves with the parsed JSON body. */
+  post?(path: string, body: FormData | Record<string, unknown>): Promise<any>;
 }
 
 export interface UploadModalDeps {
@@ -25,6 +44,10 @@ export interface UploadModalDeps {
 interface Settings {
   convertOnUpload: boolean;
   quality: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
   excludedFolders: Array<number | string>;
 }
 
@@ -37,10 +60,18 @@ interface Session {
   /** null until the settings are known: requests are then left to the server default. */
   defaultConvert: boolean | null;
   quality: number | undefined;
+  lossless: boolean;
+  metadata: MetadataMode;
+  maxWidth: number | null;
+  maxHeight: number | null;
   remember: boolean;
   excluded: boolean;
   touchedConvert: boolean;
   touchedQuality: boolean;
+  touchedLossless: boolean;
+  touchedMetadata: boolean;
+  touchedMaxWidth: boolean;
+  touchedMaxHeight: boolean;
   /** Settings could not be read: strip and badges are removed and requests are left alone. */
   unavailable?: boolean;
 }
@@ -49,7 +80,18 @@ interface Prefs {
   remember?: boolean;
   convert?: boolean;
   quality?: number;
+  lossless?: boolean;
+  metadata?: MetadataMode;
+  maxWidth?: number | null;
+  maxHeight?: number | null;
 }
+
+const validDim = (v: unknown): number | null | undefined => {
+  if (v === null) return null;
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1) return v;
+  return undefined;
+};
+const validMetadata = (v: unknown): MetadataMode | undefined => (v === 'strip' || v === 'keep-icc' ? v : undefined);
 
 const PREFS_KEY = 'webpify.uploadModal';
 
@@ -73,7 +115,12 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const doc = win.document;
   const blobFiles = new Map<string, File>();
   let session: Session | null = null;
+  let comparisonHandle: ComparisonDialogHandle | undefined;
   const cleanups: Array<() => void> = [];
+  cleanups.push(() => {
+    comparisonHandle?.close();
+    session?.strip?.closePopover();
+  });
 
   // --- blob URL -> File, so a card thumbnail identifies its File -------------
   const urlApi = win.URL as any;
@@ -98,7 +145,30 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   }
 
   // --- modal discovery --------------------------------------------------------
-  const cardsOf = (dialog: Element) => Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  const cardsOf = (dialog: Element) => {
+    const direct = Array.from(dialog.querySelectorAll<HTMLElement>('article[role="button"]'));
+    return direct.length ? direct : Array.from(dialog.querySelectorAll<HTMLElement>('article [role="button"]'));
+  };
+  const isCardGridOrCell = (node: HTMLElement): boolean => {
+    const display = guard(() => win.getComputedStyle(node).display) ?? '';
+    if (display.includes('grid')) return true;
+    const kids = Array.from(node.children).filter((c) => !c.hasAttribute('data-webpify-strip'));
+    if (kids.length <= 1) return true;
+    return kids.every((c) => c.matches('article[role="button"]') || !!c.querySelector('article[role="button"]'));
+  };
+  const stripHost = (dialog: HTMLElement, cards: HTMLElement[]): HTMLElement | null => {
+    if (cards.length && cards[0]!.matches('article[role="button"]')) {
+      let node: HTMLElement | null = cards[0]!.parentElement;
+      while (node && node !== dialog && node.tagName !== 'FORM' && !cards.every((c) => node!.contains(c))) {
+        node = node.parentElement;
+      }
+      while (node && node.parentElement && node.parentElement !== dialog && node.parentElement.tagName !== 'FORM' && isCardGridOrCell(node)) {
+        node = node.parentElement;
+      }
+      return node;
+    }
+    return dialog.querySelector('article')?.parentElement ?? null;
+  };
   const fileOfCard = (card: HTMLElement): File | undefined => {
     const src = card.querySelector('img')?.getAttribute('src');
     return src ? blobFiles.get(src) : undefined;
@@ -119,7 +189,17 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const readPrefs = (): Prefs => guard(() => JSON.parse(storage()?.getItem(PREFS_KEY) ?? '{}') as Prefs) ?? {};
   const writePrefs = (s: Session) =>
     guard(() => {
-      const value: Prefs = s.remember ? { remember: true, convert: s.defaultConvert ?? undefined, quality: s.quality } : { remember: false };
+      const value: Prefs = s.remember
+        ? {
+            remember: true,
+            convert: s.defaultConvert ?? undefined,
+            quality: s.quality,
+            lossless: s.lossless,
+            metadata: s.metadata,
+            maxWidth: s.maxWidth,
+            maxHeight: s.maxHeight,
+          }
+        : { remember: false };
       storage()?.setItem(PREFS_KEY, JSON.stringify(value));
     });
 
@@ -155,6 +235,14 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       s.excluded = excluded;
     }
     if (!s.touchedQuality) s.quality = prefs.quality ?? settings?.quality;
+    if (!s.touchedLossless) s.lossless = typeof prefs.lossless === 'boolean' ? prefs.lossless : !!settings?.lossless;
+    if (!s.touchedMetadata) s.metadata = validMetadata(prefs.metadata) ?? validMetadata(settings?.metadata) ?? 'strip';
+    if (!s.touchedMaxWidth) {
+      s.maxWidth = validDim(prefs.maxWidth) !== undefined ? validDim(prefs.maxWidth)! : (validDim(settings?.maxWidth) ?? null);
+    }
+    if (!s.touchedMaxHeight) {
+      s.maxHeight = validDim(prefs.maxHeight) !== undefined ? validDim(prefs.maxHeight)! : (validDim(settings?.maxHeight) ?? null);
+    }
     guard(() => sync(s));
   };
 
@@ -170,6 +258,10 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         total: files.length,
         savingBytes: on.reduce((sum, f) => sum + estimateSaving(f), 0),
         quality: s.quality ?? 80,
+        lossless: s.lossless,
+        metadata: s.metadata,
+        maxWidth: s.maxWidth,
+        maxHeight: s.maxHeight,
         remember: s.remember,
         excluded: s.excluded,
       };
@@ -177,11 +269,58 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
     return { view };
   };
 
+  const openComparison = (s: Session, card: HTMLElement, file: File) => {
+    s.strip?.closePopover();
+    if (!deps.api.post) return;
+    comparisonHandle?.close();
+    const existingSrc = card.querySelector('img')?.getAttribute('src');
+    let createdUrl: string | undefined;
+    const originalUrl = existingSrc || (typeof origCreate === 'function' ? (createdUrl = origCreate.call(urlApi, file)) : '');
+    const post = deps.api.post;
+    comparisonHandle = openComparisonDialog({
+      doc,
+      fileName: file.name,
+      originalUrl,
+      options: {
+        quality: s.quality ?? 80,
+        lossless: s.lossless,
+        metadata: s.metadata,
+        maxWidth: s.maxWidth,
+        maxHeight: s.maxHeight,
+      },
+      renderPreview: async (opts) => {
+        const res = await post('/webpify/preview', buildPreviewFormData(file, opts));
+        return res.data as ComparisonPreviewResult;
+      },
+      onOptionsChange: (next) => {
+        s.quality = next.quality;
+        s.touchedQuality = true;
+        s.lossless = next.lossless;
+        s.touchedLossless = true;
+        s.metadata = next.metadata;
+        s.touchedMetadata = true;
+        s.maxWidth = next.maxWidth;
+        s.touchedMaxWidth = true;
+        s.maxHeight = next.maxHeight;
+        s.touchedMaxHeight = true;
+        writePrefs(s);
+        sync(s);
+      },
+      onClose: () => {
+        if (createdUrl && typeof origRevoke === 'function') origRevoke.call(urlApi, createdUrl);
+        comparisonHandle = undefined;
+      },
+      t,
+    });
+  };
+
   /** Brings strip, badges and counters of the session in line with the current DOM. */
   const sync = (s: Session) => {
     if (s.unavailable) {
+      comparisonHandle?.close();
+      s.strip?.closePopover();
       s.strip?.el.remove();
-      s.dialog.querySelectorAll("[data-webpify-badge]").forEach((b) => b.remove());
+      s.dialog.querySelectorAll('[data-webpify-card-actions], [data-webpify-badge], [data-webpify-compare]').forEach((b) => b.remove());
       return;
     }
     const cards = cardsOf(s.dialog);
@@ -189,8 +328,8 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       s.files = new Set(cards.map(fileOfCard).filter((f): f is File => !!f && isConvertible(f)));
     }
     const view = strip(s).view();
+    const column = stripHost(s.dialog, cards);
     if (!s.strip) {
-      const column = s.dialog.querySelector('article')?.parentElement;
       if (!column) return;
       s.strip = buildStrip(doc, t, {
         toggleAll: () => {
@@ -208,6 +347,28 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
           writePrefs(s);
           sync(s);
         },
+        setLossless: (value) => {
+          s.lossless = value;
+          s.touchedLossless = true;
+          writePrefs(s);
+          sync(s);
+        },
+        setMetadata: (value) => {
+          s.metadata = value;
+          s.touchedMetadata = true;
+          writePrefs(s);
+          sync(s);
+        },
+        setMaxWidth: (value) => {
+          s.maxWidth = value;
+          s.touchedMaxWidth = true;
+          writePrefs(s);
+        },
+        setMaxHeight: (value) => {
+          s.maxHeight = value;
+          s.touchedMaxHeight = true;
+          writePrefs(s);
+        },
         setRemember: (value) => {
           s.remember = value;
           writePrefs(s);
@@ -215,7 +376,6 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         },
       });
     }
-    const column = s.dialog.querySelector('article')?.parentElement;
     if (column && s.strip.el.parentElement !== column) column.prepend(s.strip.el);
     else if (column && column.firstElementChild !== s.strip.el) column.prepend(s.strip.el);
     s.strip.update(view);
@@ -223,24 +383,41 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
       const file = fileOfCard(card);
       if (!file || !isConvertible(file)) continue;
       guard(() => {
-        const host = (card.firstElementChild as HTMLElement | null) ?? card;
-        let badge = host.querySelector<HTMLElement>('[data-webpify-badge]');
+        let actions = card.querySelector<HTMLElement>('[data-webpify-card-actions]');
+        if (!actions) {
+          actions = buildCardActions(doc);
+          card.appendChild(actions);
+        }
+        let badge = actions.querySelector<HTMLElement>('[data-webpify-badge]');
         if (!badge) {
           badge = buildBadge(doc, () => {
             s.overrides.set(file, effective(s, file) === false);
             sync(s);
           });
-          host.appendChild(badge);
+          actions.appendChild(badge);
         }
         paintBadge(badge, effective(s, file) !== false, t);
+        let compareBtn = actions.querySelector<HTMLButtonElement>('[data-webpify-compare]');
+        if (!compareBtn) {
+          compareBtn = buildCompareButton(doc, () => {
+            s.strip?.closePopover();
+            if (effective(s, file) !== false) openComparison(s, card, file);
+          });
+          actions.appendChild(compareBtn);
+        }
+        paintCompareButton(compareBtn, effective(s, file) !== false, t);
       });
     }
   };
 
   const reconcile = () => {
-    if (session && !session.dialog.isConnected) session = null;
+    if (session && !session.dialog.isConnected) {
+      comparisonHandle?.close();
+      session.strip?.closePopover();
+      session = null;
+    }
     if (session) return sync(session);
-    for (const dialog of Array.from(doc.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
+    for (const dialog of Array.from(doc.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-webpify-comparison])'))) {
       const files = cardsOf(dialog).map(fileOfCard).filter((f): f is File => !!f && isConvertible(f));
       if (!files.length) continue;
       const s: Session = {
@@ -249,10 +426,18 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
         overrides: new Map(),
         defaultConvert: null,
         quality: undefined,
+        lossless: false,
+        metadata: 'strip',
+        maxWidth: null,
+        maxHeight: null,
         remember: readPrefs().remember !== false,
         excluded: false,
         touchedConvert: false,
         touchedQuality: false,
+        touchedLossless: false,
+        touchedMetadata: false,
+        touchedMaxWidth: false,
+        touchedMaxHeight: false,
       };
       session = s;
       sync(s);
@@ -308,7 +493,20 @@ export function installUploadModal(deps: UploadModalDeps): () => void {
   const choiceFor = (s: Session, file: File) => {
     const convert = effective(s, file);
     if (convert === null) return null;
-    const choice: { convert: boolean; quality?: number } = { convert };
+    const choice: {
+      convert: boolean;
+      quality?: number;
+      lossless: boolean;
+      metadata: MetadataMode;
+      maxWidth: number | null;
+      maxHeight: number | null;
+    } = {
+      convert,
+      lossless: s.lossless,
+      metadata: s.metadata,
+      maxWidth: s.maxWidth,
+      maxHeight: s.maxHeight,
+    };
     if (s.quality !== undefined) choice.quality = s.quality;
     return choice;
   };

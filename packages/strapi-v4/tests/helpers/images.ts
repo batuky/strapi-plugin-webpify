@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // Resolve sharp the way the plugin does: from the Strapi install.
 const sharp = createRequire(import.meta.url)('sharp') as typeof import('sharp');
@@ -39,4 +41,12 @@ export const makeSvg = () =>
 /** Decoded format name of a buffer, independent of any extension or mime claim. */
 export async function sniffFormat(buffer: Buffer): Promise<string | undefined> {
   return (await sharp(buffer).metadata()).format;
+}
+
+export function readIccExifFixture(): Buffer {
+  return fs.readFileSync(path.resolve(__dirname, '../../../core/tests/fixtures/p3-exif-gps.jpg'));
+}
+
+export async function imageInfo(buffer: Buffer) {
+  return sharp(buffer).metadata();
 }

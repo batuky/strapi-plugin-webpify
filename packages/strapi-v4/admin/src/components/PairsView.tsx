@@ -52,7 +52,7 @@ const PairsView = () => {
     formatMessage({ id: getTrad(id) }, values);
   const toggleNotification = useNotification();
   const { get, post } = useFetchClient();
-  const { allowedActions } = useRBAC({ convert: PERMISSIONS.convert });
+  const { allowedActions } = useRBAC({ convert: PERMISSIONS.convert, delete: PERMISSIONS.delete });
 
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<PairView[]>([]);
@@ -136,14 +136,12 @@ const PairsView = () => {
     const inUse = file.usages.total > 0;
     return (
       <Flex gap={2} alignItems="center">
-        {allowedActions.canConvert && (
-          <Checkbox
-            aria-label={file.name}
-            checked={selected.has(file.id)}
-            disabled={inUse || busy}
-            onValueChange={() => toggle(file.id)}
-          />
-        )}
+        <Checkbox
+          aria-label={file.name}
+          checked={selected.has(file.id)}
+          disabled={!allowedActions.canDelete || inUse || busy}
+          onValueChange={() => toggle(file.id)}
+        />
         <Flex direction="column" alignItems="flex-start" gap={1}>
           <Typography fontWeight="semiBold">{file.name}</Typography>
           <Typography variant="pi" textColor="neutral600">
@@ -157,13 +155,11 @@ const PairsView = () => {
 
   return (
     <Flex direction="column" alignItems="stretch" gap={4}>
-      {allowedActions.canConvert && (
-        <Flex justifyContent="flex-end">
-          <Button variant="danger" disabled={busy || !selected.size} onClick={() => setConfirmOpen(true)}>
-            {t('pairs.deleteSelected')}
-          </Button>
-        </Flex>
-      )}
+      <Flex justifyContent="flex-end">
+        <Button variant="danger" disabled={!allowedActions.canDelete || busy || !selected.size} onClick={() => setConfirmOpen(true)}>
+          {t('pairs.deleteSelected')}
+        </Button>
+      </Flex>
 
       {rows.length === 0 ? (
         <Box background="neutral0" hasRadius shadow="filterShadow" padding={6}>

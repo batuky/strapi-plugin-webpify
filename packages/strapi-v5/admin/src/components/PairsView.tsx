@@ -46,13 +46,15 @@ export interface PairsApi {
 
 interface Props {
   api: PairsApi;
-  /** Whether the user may delete, revert, or re-migrate (`plugin::webpify.convert`). */
+  /** Whether the user may revert or re-migrate (`plugin::webpify.convert`). */
   canConvert?: boolean;
+  /** Whether the user may delete Pair files (`plugin::webpify.delete`). */
+  canDelete?: boolean;
 }
 
 const PAGE_SIZE = 25;
 
-export function PairsView({ api, canConvert = true }: Props) {
+export function PairsView({ api, canConvert = true, canDelete = true }: Props) {
   const { formatMessage } = useIntl();
   const t = (id: string, values?: Record<string, unknown>) =>
     formatMessage({ id: getTranslation(id) }, values as never);
@@ -152,7 +154,7 @@ export function PairsView({ api, canConvert = true }: Props) {
       <Flex justifyContent="flex-end" alignItems="center">
         <Button
           variant="danger"
-          disabled={!canConvert || busy || selected.size === 0}
+          disabled={!canDelete || busy || selected.size === 0}
           onClick={() => setConfirmOpen(true)}
         >
           {t('pairs.deleteSelected', { count: selected.size })}
@@ -178,7 +180,7 @@ export function PairsView({ api, canConvert = true }: Props) {
                     <Checkbox
                       aria-label={pair.original.name}
                       checked={selected.has(pair.original.id)}
-                      disabled={!canConvert || pair.original.usageCount > 0}
+                      disabled={!canDelete || pair.original.usageCount > 0}
                       onCheckedChange={() => toggle(pair.original.id)}
                     />
                     <Flex direction="column" alignItems="flex-start" gap={1}>
@@ -202,7 +204,7 @@ export function PairsView({ api, canConvert = true }: Props) {
                     <Checkbox
                       aria-label={pair.webp.name}
                       checked={selected.has(pair.webp.id)}
-                      disabled={!canConvert || pair.webp.usageCount > 0}
+                      disabled={!canDelete || pair.webp.usageCount > 0}
                       onCheckedChange={() => toggle(pair.webp.id)}
                     />
                     <Flex direction="column" alignItems="flex-start" gap={1}>

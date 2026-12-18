@@ -1,10 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { convertImage, type ItemOutcome } from '@strapi-plugin-webpify/core';
+import {
+  convertImage,
+  extractJobConversionOptions,
+  mergeConversionOptions,
+  readOriginalWithinLimit,
+  type ItemOutcome,
+  type ReadOriginalResult,
+} from '@strapi-plugin-webpify/core';
 import { FILE_UID, isCandidate, PAIR_UID } from './candidates';
 import { resolveSettings } from './settings';
 import { rewriteTextUrls } from './text-urls';
+import { markPassthroughUpload } from './upload-hook';
 import {
   findUsageEntries,
   mergeUsageEntries,
@@ -21,13 +29,32 @@ export interface MigratedPayload {
 
 const withExt = (name: string, ext: string) => String(name).replace(/\.[^.]+$/, '') + ext;
 
-async function readOriginal(strapi: any, file: any): Promise<Buffer> {
-  if (/^https?:\/\//.test(file.url)) {
-    const res = await fetch(file.url);
-    if (!res.ok) throw new Error(`could not download ${file.url} (${res.status})`);
-    return Buffer.from(await res.arrayBuffer());
+const parseSizeKB = (size: unknown): number | undefined => {
+  if (typeof size === 'number' && Number.isFinite(size)) return size;
+  if (typeof size === 'string' && size.trim() !== '') {
+    const n = Number(size);
+    if (Number.isFinite(n)) return n;
   }
-  return fs.promises.readFile(path.join(strapi.dirs.static.public, file.url));
+  return undefined;
+};
+
+export async function readOriginalChecked(
+  strapi: any,
+  file: any,
+  maxSyncMB?: number,
+): Promise<ReadOriginalResult> {
+  return readOriginalWithinLimit({
+    url: file.url,
+    sizeKB: parseSizeKB(file.size),
+    publicDir: strapi.dirs.static.public,
+    maxSyncMB,
+  });
+}
+
+export async function readOriginal(strapi: any, file: any): Promise<Buffer> {
+  const res = await readOriginalChecked(strapi, file);
+  if (res.status !== 'ok') throw new Error('Unexpected threshold without maxSyncMB');
+  return res.buffer;
 }
 
 async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promise<any> {
@@ -37,17 +64,23 @@ async function createWebpCopy(strapi: any, original: any, buffer: Buffer): Promi
     const safeTmpName = path.basename(name).replace(/[\\/]/g, '_') || 'image.webp';
     const filepath = path.join(dir, safeTmpName);
     await fs.promises.writeFile(filepath, buffer);
-    const [created] = await strapi.plugin('upload').service('upload').upload({
-      data: {
-        fileInfo: {
-          name,
-          alternativeText: original.alternativeText ?? undefined,
-          caption: original.caption ?? undefined,
-          folder: original.folder?.id ?? null,
+    const unmark = markPassthroughUpload(filepath);
+    let created: any;
+    try {
+      [created] = await strapi.plugin('upload').service('upload').upload({
+        data: {
+          fileInfo: {
+            name,
+            alternativeText: original.alternativeText ?? undefined,
+            caption: original.caption ?? undefined,
+            folder: original.folder?.id ?? null,
+          },
         },
-      },
-      files: { filepath, originalFilename: safeTmpName, mimetype: 'image/webp', size: buffer.length },
-    });
+        files: { filepath, originalFilename: safeTmpName, mimetype: 'image/webp', size: buffer.length },
+      });
+    } finally {
+      unmark();
+    }
     // Everything the upload pipeline does not take from fileInfo is copied as-is.
     const extra: Record<string, unknown> = {};
     if (original.focalPoint !== undefined && original.focalPoint !== null) extra.focalPoint = original.focalPoint;
@@ -82,6 +115,7 @@ export async function migrateFile(
   strapi: any,
   fileId: number,
   jobId: number | null = null,
+  jobParams?: Record<string, unknown>,
 ): Promise<ItemOutcome> {
   const original = await strapi.db.query(FILE_UID).findOne({ where: { id: fileId }, populate: { folder: true } });
   if (!original) return { status: 'skipped', reason: 'missing' };
@@ -91,10 +125,20 @@ export async function migrateFile(
   if (!(await isCandidate(strapi, fileId))) return { status: 'skipped', reason: 'not-candidate' };
 
   const settings = await resolveSettings(strapi);
-  const result = await convertImage(await readOriginal(strapi, original), {
+  const effective = mergeConversionOptions(settings, extractJobConversionOptions(jobParams));
+  const loaded = await readOriginalChecked(strapi, original, settings.maxSyncMB);
+  if (loaded.status === 'threshold') return { status: 'skipped', reason: 'threshold' };
+  const result = await convertImage(loaded.buffer, {
     mime: original.mime,
-    quality: settings.quality,
+    quality: effective.quality,
+    lossless: effective.lossless,
+    effort: settings.effort,
     keepIfLarger: settings.keepIfLarger,
+    metadata: effective.metadata,
+    maxSyncMB: settings.maxSyncMB,
+    maxSyncMegapixels: settings.maxSyncMegapixels,
+    maxWidth: effective.maxWidth ?? undefined,
+    maxHeight: effective.maxHeight ?? undefined,
   });
   if (result.status === 'skipped') return { status: 'skipped', reason: result.reason };
 

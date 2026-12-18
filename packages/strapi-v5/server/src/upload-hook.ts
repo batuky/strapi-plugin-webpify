@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { configureSharp, convertImage } from '@strapi-plugin-webpify/core';
+import { configureSharp, convertImage, type MetadataMode } from '@strapi-plugin-webpify/core';
 import { decideUpload, type UploadChoice } from './decision';
 import { resolveSettings } from './settings';
 
@@ -18,6 +18,25 @@ interface PendingChoice {
 const filepathOf = (f: any): string | undefined => f && (f.filepath || f.path);
 const validQuality = (q: unknown): number | undefined =>
   typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100 ? q : undefined;
+const validLossless = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+const validMetadata = (v: unknown): MetadataMode | undefined =>
+  v === 'strip' || v === 'keep-icc' ? v : undefined;
+const resolveMaxDim = (raw: unknown, fallback: number | null): number | undefined => {
+  if (raw === null) return undefined;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) return raw;
+  return fallback ?? undefined;
+};
+
+/**
+ * Temp filepaths of WebP copies already encoded by bulk conversion. Without bypassing Strapi's
+ * `image-manipulation.optimize`, its default `sizeOptimization` re-encodes the upload with
+ * `sharp().webp({ quality: 80 })`, turning lossless VP8L copies lossy.
+ */
+const passthroughPaths = new Set<string>();
+export function markPassthroughUpload(filepath: string): () => void {
+  passthroughPaths.add(filepath);
+  return () => passthroughPaths.delete(filepath);
+}
 
 async function isFolderExcluded(strapi: any, file: any, excluded: Array<string | number>) {
   if (!excluded.length || !file.folderPath) return false;
@@ -105,6 +124,7 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
   const originalOptimize = originalOf(imageService, 'optimize', ORIG_OPTIMIZE);
   imageService.optimize = async function (this: unknown, file: any) {
     const key = filepathOf(file) as string;
+    if (key && passthroughPaths.has(key)) return file;
     const keep = (reason: string, level: 'info' | 'debug' = 'info') => {
       outcomes.set(key, { status: 'kept', reason });
       strapi.log[level](`[webpify] ${file.name} kept in its own format (${reason})`);
@@ -125,7 +145,12 @@ const originalOf = (obj: any, key: string, sym: symbol) => (obj[sym] ??= obj[key
     const result = await convertImage(input, {
       mime: file.mime,
       quality: validQuality(request.choice?.quality) ?? settings.quality,
+      lossless: validLossless(request.choice?.lossless) ?? settings.lossless,
+      effort: settings.effort,
       keepIfLarger: settings.keepIfLarger,
+      metadata: validMetadata(request.choice?.metadata) ?? settings.metadata,
+      maxWidth: resolveMaxDim(request.choice?.maxWidth, settings.maxWidth),
+      maxHeight: resolveMaxDim(request.choice?.maxHeight, settings.maxHeight),
       maxSyncMB: settings.maxSyncMB,
       maxSyncMegapixels: settings.maxSyncMegapixels,
     });

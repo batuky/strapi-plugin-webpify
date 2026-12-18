@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, type FileRecord, type TestApp } from './helpers/app';
-import { makeJpeg, makePng, makeTinyPng } from './helpers/images';
+import { imageInfo, makeJpeg, makePng, makeTinyPng, readIccExifFixture } from './helpers/images';
 
 const ARTICLE = 'api::article.article';
 
@@ -186,22 +186,62 @@ describe('bulk conversion job', () => {
     expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
   });
 
-  it('does not enforce sync upload thresholds (maxSyncMB / maxSyncMegapixels) during bulk conversion and sanitizes filenames', async () => {
-    const big = await upload('sync-over-limit.png', await makePng(256, 256), 'image/png');
+  it('sanitizes path traversal filenames during bulk conversion', async () => {
+    const file = await upload('traversal-source.png', await makePng(256, 256), 'image/png');
     await app.strapi.db.query('plugin::upload.file').update({
-      where: { id: big.id },
+      where: { id: file.id },
       data: { name: '../../traversal.png' },
     });
+    const job = await runJob({ fileIds: [file.id] });
+    expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+    expect(await webpOf(file)).not.toBeNull();
+  });
+
+  it('skips Originals exceeding maxSyncMB with reason threshold while converting others in the same job', async () => {
+    const over = await upload('over-mb.png', await makePng(256, 256), 'image/png');
+    const ok = await upload('under-mb.png', await makePng(64, 64), 'image/png');
+    const overBytes = app.readUpload(over.url).length;
+    const okBytes = app.readUpload(ok.url).length;
+    expect(overBytes).toBeGreaterThan(okBytes);
+    const filesBefore = (await app.files()).length;
+
     const prevMB = app.strapi.config.get('plugin::webpify.maxSyncMB');
-    const prevMP = app.strapi.config.get('plugin::webpify.maxSyncMegapixels');
-    app.strapi.config.set('plugin::webpify.maxSyncMB', 0.0001);
-    app.strapi.config.set('plugin::webpify.maxSyncMegapixels', 0.0001);
+    app.strapi.config.set('plugin::webpify.maxSyncMB', (okBytes + overBytes) / 2 / (1024 * 1024));
     try {
-      const job = await runJob({ fileIds: [big.id] });
-      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
-      expect(await webpOf(big)).not.toBeNull();
+      const job = await runJob({ fileIds: [over.id, ok.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'threshold',
+      });
+      expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+      expect(await webpOf(over)).toBeNull();
+      expect(await webpOf(ok)).not.toBeNull();
+      expect((await app.files()).length).toBe(filesBefore + 1);
     } finally {
       app.strapi.config.set('plugin::webpify.maxSyncMB', prevMB);
+    }
+  });
+
+  it('skips Originals exceeding maxSyncMegapixels with reason threshold while converting others in the same job', async () => {
+    const over = await upload('over-mp.png', await makePng(300, 300), 'image/png');
+    const ok = await upload('under-mp.png', await makePng(64, 64), 'image/png');
+    const filesBefore = (await app.files()).length;
+
+    const prevMP = app.strapi.config.get('plugin::webpify.maxSyncMegapixels');
+    app.strapi.config.set('plugin::webpify.maxSyncMegapixels', 0.05);
+    try {
+      const job = await runJob({ fileIds: [over.id, ok.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 1, skipped: 1, failed: 0, pending: 0 });
+      expect(job.items.find((i: any) => i.fileId === over.id)).toMatchObject({
+        status: 'skipped',
+        reason: 'threshold',
+      });
+      expect(job.items.find((i: any) => i.fileId === ok.id)).toMatchObject({ status: 'done' });
+      expect(await webpOf(over)).toBeNull();
+      expect(await webpOf(ok)).not.toBeNull();
+      expect((await app.files()).length).toBe(filesBefore + 1);
+    } finally {
       app.strapi.config.set('plugin::webpify.maxSyncMegapixels', prevMP);
     }
   });
@@ -313,6 +353,232 @@ describe('bulk conversion job', () => {
       expect(afterPause.status).toBe(200);
       expect(afterPause.body.data).toEqual(finished);
       expect((await app.admin.post('/webpify/jobs/999999/pause')).status).toBe(404);
+    });
+  });
+
+  it('applies maxWidth / maxHeight to the WebP copy and leaves the Original unchanged', async () => {
+    const orig = await upload('wide-bulk.png', await makePng(400, 200), 'image/png');
+    const saved = await app.admin.put('/webpify/settings', { maxWidth: 100, maxHeight: 100 });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+      const copy = (await webpOf(orig))!;
+      expect(copy).toBeTruthy();
+      expect(copy.width).toBe(100);
+      expect(copy.height).toBe(50);
+      const copyInfo = await imageInfo(app.readUpload(copy.url));
+      expect(copyInfo.width).toBe(100);
+      expect(copyInfo.height).toBe(50);
+
+      const refreshedOrig = (await app.files()).find((f) => f.id === orig.id)!;
+      expect(refreshedOrig.width).toBe(400);
+      expect(refreshedOrig.height).toBe(200);
+      const origInfo = await imageInfo(app.readUpload(refreshedOrig.url));
+      expect(origInfo.width).toBe(400);
+      expect(origInfo.height).toBe(200);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  it('keeps ICC profile and drops EXIF/GPS in bulk conversion when metadata is keep-icc, leaving Original unchanged', async () => {
+    const fixture = readIccExifFixture();
+    const inputInfo = await imageInfo(fixture);
+    const uploadService = app.strapi.plugin('upload').service('upload');
+    const prevUploadSettings = await uploadService.getSettings();
+    await uploadService.setSettings({ ...prevUploadSettings, sizeOptimization: false, autoOrientation: false });
+    const orig = await upload('icc-bulk.jpg', fixture, 'image/jpeg');
+    await uploadService.setSettings(prevUploadSettings);
+    // Sanity check: the stored Original has both ICC and EXIF before bulk conversion runs.
+    const origBefore = await imageInfo(app.readUpload(orig.url));
+    expect(origBefore.icc?.equals(inputInfo.icc!)).toBe(true);
+    expect(origBefore.exif?.length).toBeGreaterThan(0);
+
+    const saved = await app.admin.put('/webpify/settings', { metadata: 'keep-icc' });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+
+      const copy = (await webpOf(orig))!;
+      expect(copy).toBeTruthy();
+      const copyInfo = await imageInfo(app.readUpload(copy.url));
+      expect(copyInfo.format).toBe('webp');
+      expect(copyInfo.icc).toBeInstanceOf(Buffer);
+      expect(copyInfo.icc!.equals(inputInfo.icc!)).toBe(true);
+      expect(copyInfo.exif).toBeUndefined();
+
+      const origInfo = await imageInfo(app.readUpload(orig.url));
+      expect(origInfo.icc?.equals(inputInfo.icc!)).toBe(true);
+      expect(origInfo.exif?.length).toBeGreaterThan(0);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  it('honours lossless for PNG Originals in bulk conversion and keeps JPEG lossy', async () => {
+    // Strapi's default upload sizeOptimization re-encodes image/webp as lossy quality 80 unless bypassed.
+    const uploadSettings = await app.strapi.plugin('upload').service('upload').getSettings();
+    expect(uploadSettings.sizeOptimization).toBe(true);
+
+    const origPng = await upload('lossless-bulk.png', await makePng(128, 128), 'image/png');
+    const origJpg = await upload('lossy-bulk.jpg', await makeJpeg(128, 128), 'image/jpeg');
+    const saved = await app.admin.put('/webpify/settings', { lossless: true, keepIfLarger: true });
+    expect(saved.status).toBe(200);
+    try {
+      const job = await runJob({ fileIds: [origPng.id, origJpg.id] });
+      expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+
+      const pngCopy = (await webpOf(origPng))!;
+      expect(pngCopy).toBeTruthy();
+      expect(app.readUpload(pngCopy.url).includes(Buffer.from('VP8L'))).toBe(true);
+
+      const jpgCopy = (await webpOf(origJpg))!;
+      expect(jpgCopy).toBeTruthy();
+      expect(app.readUpload(jpgCopy.url).includes(Buffer.from('VP8L'))).toBe(false);
+    } finally {
+      await app.admin.delete('/webpify/settings');
+    }
+  });
+
+  describe('per-job Conversion options', () => {
+    it('rejects invalid job options with 400', async () => {
+      const f = await upload('bad-opts.png', await makePng(64, 64), 'image/png');
+      for (const options of [
+        null,
+        'fast',
+        { quality: 0 },
+        { quality: 101 },
+        { lossless: 'yes' },
+        { metadata: 'keep-all' },
+        { maxWidth: -10 },
+        { maxHeight: 0 },
+        { effort: 2 },
+        { unknownOption: true },
+      ]) {
+        const res = await app.admin.post('/webpify/jobs', { fileIds: [f.id], options });
+        expect(res.status, `expected 400 for ${JSON.stringify(options)}`).toBe(400);
+      }
+    });
+
+    it('honours job options over default settings and leaves Originals unchanged', async () => {
+      const origPng = await upload('job-opt.png', await makePng(400, 200), 'image/png');
+      const fixture = readIccExifFixture();
+      const inputInfo = await imageInfo(fixture);
+      const uploadService = app.strapi.plugin('upload').service('upload');
+      const prevUploadSettings = await uploadService.getSettings();
+      await uploadService.setSettings({ ...prevUploadSettings, sizeOptimization: false, autoOrientation: false });
+      const origJpg = await upload('job-opt-icc.jpg', fixture, 'image/jpeg');
+      await uploadService.setSettings(prevUploadSettings);
+
+      // Keep global settings at defaults (no maxWidth, lossless: false, metadata: strip),
+      // except keepIfLarger: true so lossless PNG is not skipped as larger.
+      const saved = await app.admin.put('/webpify/settings', { keepIfLarger: true });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({
+          fileIds: [origPng.id, origJpg.id],
+          options: { quality: 70, lossless: true, metadata: 'keep-icc', maxWidth: 100, maxHeight: 100 },
+        });
+        expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+        expect(job.params?.options).toEqual({
+          quality: 70,
+          lossless: true,
+          metadata: 'keep-icc',
+          maxWidth: 100,
+          maxHeight: 100,
+        });
+
+        const pngCopy = (await webpOf(origPng))!;
+        const pngCopyBuf = app.readUpload(pngCopy.url);
+        const pngCopyInfo = await imageInfo(pngCopyBuf);
+        expect(pngCopyInfo.width).toBe(100);
+        expect(pngCopyInfo.height).toBe(50);
+        expect(pngCopyBuf.includes(Buffer.from('VP8L'))).toBe(true);
+
+        // Original PNG is untouched.
+        const origPngInfo = await imageInfo(app.readUpload(origPng.url));
+        expect(origPngInfo.width).toBe(400);
+        expect(origPngInfo.height).toBe(200);
+
+        // JPEG copy keeps ICC, drops EXIF, and stays lossy.
+        const jpgCopy = (await webpOf(origJpg))!;
+        const jpgCopyBuf = app.readUpload(jpgCopy.url);
+        const jpgCopyInfo = await imageInfo(jpgCopyBuf);
+        expect(jpgCopyInfo.icc?.equals(inputInfo.icc!)).toBe(true);
+        expect(jpgCopyInfo.exif).toBeUndefined();
+        expect(jpgCopyBuf.includes(Buffer.from('VP8L'))).toBe(false);
+      } finally {
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+
+    it('keeps stored job options when settings change mid-job', async () => {
+      const first = await upload('mid-job-1.png', await makePng(400, 200), 'image/png');
+      const second = await upload('mid-job-2.png', await makePng(400, 200), 'image/png');
+      const prevHook = app.strapi.config.get('plugin::webpify.afterMigrate');
+      let changedMidJob = false;
+
+      app.strapi.config.set('plugin::webpify.afterMigrate', async (payload: any) => {
+        if (payload.pair.originalId === first.id) {
+          const res = await app.admin.put('/webpify/settings', { maxWidth: 50, maxHeight: 50 });
+          expect(res.status).toBe(200);
+          changedMidJob = true;
+        }
+        if (typeof prevHook === 'function') await prevHook(payload);
+      });
+
+      try {
+        const job = await runJob({
+          fileIds: [first.id, second.id],
+          options: { maxWidth: 120, maxHeight: 120 },
+        });
+        expect(changedMidJob).toBe(true);
+        expect(job.counts).toMatchObject({ total: 2, done: 2, skipped: 0, failed: 0 });
+
+        const firstCopy = await imageInfo(app.readUpload((await webpOf(first))!.url));
+        const secondCopy = await imageInfo(app.readUpload((await webpOf(second))!.url));
+        expect(firstCopy.width).toBe(120);
+        expect(firstCopy.height).toBe(60);
+        expect(secondCopy.width).toBe(120);
+        expect(secondCopy.height).toBe(60);
+      } finally {
+        app.strapi.config.set('plugin::webpify.afterMigrate', prevHook);
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+
+    it('uses current settings when a job has no stored options', async () => {
+      const orig = await upload('no-opts-job.png', await makePng(400, 200), 'image/png');
+      const saved = await app.admin.put('/webpify/settings', { maxWidth: 160, maxHeight: 160 });
+      expect(saved.status).toBe(200);
+      try {
+        const job = await runJob({ fileIds: [orig.id] });
+        expect(job.counts).toMatchObject({ total: 1, done: 1, skipped: 0, failed: 0 });
+        const copyInfo = await imageInfo(app.readUpload((await webpOf(orig))!.url));
+        expect(copyInfo.width).toBe(160);
+        expect(copyInfo.height).toBe(80);
+      } finally {
+        await app.admin.delete('/webpify/settings');
+      }
+    });
+
+    it('skips as threshold before reading when media record size exceeds maxSyncMB', async () => {
+      const orig = await upload('huge-precheck.png', await makePng(40, 40), 'image/png');
+      // Default maxSyncMB is 25 MB; set record size to 30,000 KB (30 MB) and point URL at a missing path
+      // so the item would fail if readOriginal tried to read from disk.
+      await app.strapi.db.query('plugin::upload.file').update({
+        where: { id: orig.id },
+        data: { size: 30_000, url: '/uploads/does-not-exist-huge.png' },
+      });
+
+      const job = await runJob({ fileIds: [orig.id] });
+      expect(job.counts).toMatchObject({ total: 1, done: 0, skipped: 1, failed: 0 });
+      expect(job.items).toEqual([
+        expect.objectContaining({ fileId: orig.id, status: 'skipped', reason: 'threshold' }),
+      ]);
     });
   });
 });

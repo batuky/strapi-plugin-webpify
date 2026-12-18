@@ -2,14 +2,33 @@ export const PLUGIN_NAME = 'webpify';
 
 export { buildUrlMap, rewriteUrls } from './rewrite';
 export type { RewriteResult, UrlMap, UrlSource } from './rewrite';
-export { configureSharp, convertImage } from './convert';
+export {
+  configureSharp,
+  convertImage,
+  exceedsMaxSyncMB,
+  isLosslessForMime,
+  readOriginalWithinLimit,
+} from './convert';
 export type {
   ConvertOptions,
   ConvertResult,
   ConvertedResult,
+  MetadataMode,
+  OriginalSource,
+  ReadOriginalResult,
   SkipReason,
   SkippedResult,
 } from './convert';
+
+export { buildSkippedPreview, parsePreviewOptions, renderPreview } from './preview';
+export type {
+  ParsedPreviewOptions,
+  ParsePreviewOptionsResult,
+  PreviewConvertedResult,
+  PreviewMode,
+  PreviewResult,
+  PreviewSkippedResult,
+} from './preview';
 
 export { createContentTypes, JOB_ITEM_UID, JOB_UID, LOCK_UID, PAIR_UID } from './schemas';
 export type {
@@ -25,14 +44,19 @@ export {
   DEFAULT_JOB_SETTINGS,
   DEFAULT_JOB_TABLES,
   ensurePairUniqueIndex,
+  extractJobConversionOptions,
+  mergeConversionOptions,
   normalizeMemoryProbe,
+  pickConversionOptions,
   resolveBulkJobTables,
+  validateConversionOptions,
 } from './bulk-job';
 export type {
   BulkConversionJob,
   BulkConversionJobOptions,
   BulkJobSettings,
   BulkJobTables,
+  ConversionOptionsOverride,
   EnsurePairUniqueIndexOptions,
   JobClock,
   JobControlAction,
@@ -40,6 +64,7 @@ export type {
   JobItemView,
   JobView,
   LazyBulkConversionJobOptions,
+  ResolvedConversionOptions,
   TableMetadataEntry,
   TableMetadataPort,
 } from './bulk-job';

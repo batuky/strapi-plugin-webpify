@@ -1,9 +1,20 @@
+import type { MetadataMode } from '@strapi-plugin-webpify/core';
+
 export interface WebpifySettings {
   convertOnUpload: boolean;
   quality: number;
+  /** Encode PNG Originals losslessly (ignores quality). JPEG Originals stay lossy. */
+  lossless: boolean;
   /** Folder ids or names. A folder is excluded together with its subfolders. */
   excludedFolders: Array<number | string>;
   keepIfLarger: boolean;
+  /** Metadata handling: 'strip' drops all metadata; 'keep-icc' keeps only the ICC profile. */
+  metadata: MetadataMode;
+  /** Optional maximum output dimensions in pixels (null = unset). */
+  maxWidth: number | null;
+  maxHeight: number | null;
+  /** WebP encoder compression effort (0-6, default 4). Config only. */
+  effort: number;
   maxSyncMB: number;
   maxSyncMegapixels: number;
   /** Number of files processed concurrently in a bulk job (default 1). */
@@ -27,8 +38,13 @@ export interface WebpifySettings {
 export const DEFAULT_SETTINGS: WebpifySettings = {
   convertOnUpload: true,
   quality: 80,
+  lossless: false,
   excludedFolders: [],
   keepIfLarger: false,
+  metadata: 'strip',
+  maxWidth: null,
+  maxHeight: null,
+  effort: 4,
   maxSyncMB: 10,
   maxSyncMegapixels: 40,
   concurrency: 1,
@@ -42,7 +58,16 @@ export const DEFAULT_SETTINGS: WebpifySettings = {
 };
 
 /** Fields an admin may override from the settings page (stored in the plugin store). */
-const STORE_OVERRIDABLE = ['convertOnUpload', 'quality', 'excludedFolders', 'keepIfLarger'] as const;
+const STORE_OVERRIDABLE = [
+  'convertOnUpload',
+  'quality',
+  'lossless',
+  'excludedFolders',
+  'keepIfLarger',
+  'metadata',
+  'maxWidth',
+  'maxHeight',
+] as const;
 
 /**
  * config defaults < `plugins.webpify.config` < plugin-store values written
@@ -68,16 +93,30 @@ const isId = (v: unknown) => (typeof v === 'number' && Number.isFinite(v)) || (t
  */
 export function validateSettings(input: Record<string, unknown>): string[] {
   const errors: string[] = [];
-  for (const k of ['convertOnUpload', 'keepIfLarger']) {
+  for (const k of ['convertOnUpload', 'keepIfLarger', 'lossless']) {
     if (input[k] !== undefined && typeof input[k] !== 'boolean') errors.push(`${k} must be a boolean`);
   }
   const q = input.quality;
   if (q !== undefined && !(typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 100)) {
     errors.push('quality must be an integer between 1 and 100');
   }
+  const effort = input.effort;
+  if (effort !== undefined && !(typeof effort === 'number' && Number.isInteger(effort) && effort >= 0 && effort <= 6)) {
+    errors.push('effort must be an integer between 0 and 6');
+  }
   const ef = input.excludedFolders;
   if (ef !== undefined && !(Array.isArray(ef) && ef.every(isId))) {
     errors.push('excludedFolders must be an array of folder ids or names');
+  }
+  const md = input.metadata;
+  if (md !== undefined && md !== 'strip' && md !== 'keep-icc') {
+    errors.push("metadata must be 'strip' or 'keep-icc'");
+  }
+  for (const k of ['maxWidth', 'maxHeight']) {
+    const v = input[k];
+    if (v !== undefined && v !== null && !(typeof v === 'number' && Number.isInteger(v) && v >= 1)) {
+      errors.push(`${k} must be a positive integer or null`);
+    }
   }
   for (const k of ['maxSyncMB', 'maxSyncMegapixels', 'heapPollMs', 'lockTtlMs', 'lockHeartbeatMs', 'lockRetryMs']) {
     const v = input[k];
@@ -114,8 +153,12 @@ export type AdminSettings = Pick<WebpifySettings, (typeof STORE_OVERRIDABLE)[num
 const pickAdmin = (s: WebpifySettings): AdminSettings => ({
   convertOnUpload: s.convertOnUpload,
   quality: s.quality,
+  lossless: s.lossless,
   excludedFolders: s.excludedFolders,
   keepIfLarger: s.keepIfLarger,
+  metadata: s.metadata,
+  maxWidth: s.maxWidth,
+  maxHeight: s.maxHeight,
 });
 
 const pluginStore = (strapi: any) => strapi.store({ type: 'plugin', name: 'webpify' });
@@ -137,6 +180,10 @@ export async function getUploadDefaults(strapi: any) {
   return {
     convertOnUpload: s.convertOnUpload,
     quality: s.quality,
+    lossless: s.lossless,
+    metadata: s.metadata,
+    maxWidth: s.maxWidth,
+    maxHeight: s.maxHeight,
     excludedFolders: s.excludedFolders,
   };
 }
